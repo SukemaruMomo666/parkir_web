@@ -2,11 +2,13 @@
 
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\DriverParkingController;
 use App\Http\Controllers\GoogleAuthController;
 use App\Http\Controllers\HistoryController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PublicParkingController;
 use App\Http\Controllers\VehicleController;
 use App\Http\Controllers\VendorController;
 use Illuminate\Support\Facades\Route;
@@ -20,17 +22,14 @@ Route::get('/', function () {
     return view('welcome');
 });
 
-Route::get('/search', function () {
-    return view('search');
-});
+Route::get('/search', [PublicParkingController::class, 'search'])->name('search');
 
-Route::get('/locations', function () {
-    return view('locations');
-});
+Route::get('/locations', [PublicParkingController::class, 'locations'])->name('locations');
 
-Route::get('/location-detail', function () {
-    return view('location-detail');
-});
+Route::get('/location-detail', [PublicParkingController::class, 'locationDetail'])->name('location-detail');
+
+Route::get('/api/public/parking/locations', [PublicParkingController::class, 'apiLocations'])->name('public.parking.locations');
+Route::get('/api/public/parking/locations/{id}/availability', [PublicParkingController::class, 'apiAvailability'])->whereNumber('id')->name('public.parking.availability');
 
 Route::get('/pricing', function () {
     return view('pricing');
@@ -57,7 +56,15 @@ Route::get('/register', [AuthController::class, 'showRegisterForm'])->name('regi
 Route::post('/register', [AuthController::class, 'register'])->name('register.post');
 
 Route::get('/forgot-password', [AuthController::class, 'showForgotPasswordForm'])->name('password.request');
+Route::post('/forgot-password', [AuthController::class, 'sendPasswordResetLink'])->name('password.email');
+Route::get('/reset-password/{token}', [AuthController::class, 'showResetPasswordForm'])->name('password.reset');
+Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('password.update');
+
 Route::get('/verify', [AuthController::class, 'showVerifyForm'])->name('verification.notice');
+Route::post('/verify/resend', [AuthController::class, 'resendVerificationEmail'])->middleware('auth')->name('verification.send');
+Route::get('/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])->middleware('signed')->name('verification.verify');
+
+Route::post('/context/vendor', [AuthController::class, 'switchVendorContext'])->middleware('auth')->name('context.vendor.switch');
 
 // Google OAuth 2.0 (Login & Registrasi Otomatis)
 Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirectToGoogle'])->name('auth.google.redirect');
@@ -69,32 +76,19 @@ Route::get('/auth/google/callback', [GoogleAuthController::class, 'handleGoogleC
 |--------------------------------------------------------------------------
 */
 Route::middleware(['auth', 'role:driver'])->group(function () {
-    Route::get('/dashboard', function () {
-        $hasActiveParking = request()->query('active', '1') === '1';
-        return view('dashboard', [
-            'hasActiveParking' => $hasActiveParking,
-        ]);
-    })->name('dashboard');
+    Route::get('/dashboard', [DriverParkingController::class, 'dashboard'])->name('dashboard');
 
     Route::get('/parking-map', function () {
         return view('parking-map');
     })->name('parking-map');
 
-    Route::get('/app/search', function () {
-        return view('app-search');
-    })->name('app.search');
+    Route::get('/app/search', [PublicParkingController::class, 'appSearch'])->name('app.search');
 
-    Route::get('/active-parking', function () {
-        $hasActiveSession = request()->query('active', '1') === '1';
-        return view('active-parking', ['hasActiveSession' => $hasActiveSession]);
-    })->name('active-parking');
+    Route::get('/active-parking', [DriverParkingController::class, 'activeParking'])->name('active-parking');
 
-    Route::get('/reservations', function () {
-        $supported = request()->query('supported', '1') === '1';
-        return view('reservations', [
-            'supported' => $supported,
-        ]);
-    })->name('reservations');
+    Route::get('/reservations', [DriverParkingController::class, 'reservations'])->name('reservations');
+    Route::post('/reservations', [DriverParkingController::class, 'storeReservation'])->name('reservations.store');
+    Route::post('/reservations/{id}/cancel', [DriverParkingController::class, 'cancelReservation'])->whereNumber('id')->name('reservations.cancel');
 
     // Page 15: Payment
     Route::get('/payment', [PaymentController::class, 'index'])->name('payment');
@@ -134,7 +128,7 @@ Route::middleware(['auth', 'role:driver'])->group(function () {
 | Vendor Protected Routes (Tenant / Facility Operator Portal)
 |--------------------------------------------------------------------------
 */
-Route::middleware(['auth', 'role:vendor'])->group(function () {
+Route::middleware(['auth', 'role:vendor', 'tenant'])->group(function () {
     // Phase 2, Page 20: Vendor Dashboard
     Route::get('/vendor', function () {
         return redirect('/vendor/dashboard');
@@ -147,6 +141,7 @@ Route::middleware(['auth', 'role:vendor'])->group(function () {
     Route::post('/vendor/locations', [VendorController::class, 'storeLocation'])->name('vendor.locations.store');
     Route::put('/vendor/locations/{id}', [VendorController::class, 'updateLocation'])->name('vendor.locations.update');
     Route::patch('/vendor/locations/{id}/status', [VendorController::class, 'toggleLocationStatus'])->name('vendor.locations.status');
+    Route::delete('/vendor/locations/{id}', [VendorController::class, 'destroyLocation'])->name('vendor.locations.destroy');
     Route::get('/api/vendor/locations/{id}', [VendorController::class, 'apiLocation'])->name('vendor.locations.detail');
 
     // Phase 2, Page 22: Vendor Parking Area Management
@@ -154,7 +149,15 @@ Route::middleware(['auth', 'role:vendor'])->group(function () {
     Route::post('/vendor/parking-areas', [VendorController::class, 'storeParkingArea'])->name('vendor.areas.store');
     Route::put('/vendor/parking-areas/{id}', [VendorController::class, 'updateParkingArea'])->name('vendor.areas.update');
     Route::patch('/vendor/parking-areas/{id}/status', [VendorController::class, 'toggleParkingAreaStatus'])->name('vendor.areas.status');
+    Route::delete('/vendor/parking-areas/{id}', [VendorController::class, 'destroyParkingArea'])->name('vendor.areas.destroy');
     Route::get('/api/vendor/parking-areas/{id}', [VendorController::class, 'apiParkingArea'])->name('vendor.areas.detail');
+
+    // Phase 4: Vendor Parking Rates Management
+    Route::get('/vendor/parking-rates', [VendorController::class, 'rates'])->name('vendor.rates');
+    Route::post('/vendor/parking-rates', [VendorController::class, 'storeRate'])->name('vendor.rates.store');
+    Route::put('/vendor/parking-rates/{id}', [VendorController::class, 'updateRate'])->name('vendor.rates.update');
+    Route::patch('/vendor/parking-rates/{id}/status', [VendorController::class, 'toggleRateStatus'])->name('vendor.rates.status');
+    Route::delete('/vendor/parking-rates/{id}', [VendorController::class, 'destroyRate'])->name('vendor.rates.destroy');
 
     // Phase 2, Page 23: Vendor Parking Map
     Route::get('/vendor/parking-map', [VendorController::class, 'parkingMap'])->name('vendor.map');
@@ -181,6 +184,7 @@ Route::middleware(['auth', 'role:vendor'])->group(function () {
     // Phase 2, Page 26: Vendor ANPR Cameras & Recognition Events
     Route::get('/vendor/anpr', [VendorController::class, 'anpr'])->name('vendor.anpr');
     Route::post('/vendor/anpr/events/{id}/review', [VendorController::class, 'reviewEvent'])->name('vendor.anpr.review');
+    Route::get('/vendor/anpr/recognitions/{id}/image', [VendorController::class, 'anprRecognitionImage'])->whereNumber('id')->name('vendor.anpr.recognition.image');
     Route::get('/api/vendor/anpr/events/{id}', [VendorController::class, 'apiAnprEvent'])->name('vendor.anpr.event.detail');
     Route::get('/api/vendor/anpr/cameras/{id}', [VendorController::class, 'apiAnprCamera'])->name('vendor.anpr.camera.detail');
 
@@ -199,6 +203,13 @@ Route::middleware(['auth', 'role:vendor'])->group(function () {
     Route::post('/vendor/parking-sessions/{id}/flag', [VendorController::class, 'flagSession'])->name('vendor.sessions.flag');
     Route::post('/vendor/parking-sessions/{id}/resolve', [VendorController::class, 'resolveSession'])->name('vendor.sessions.resolve');
     Route::get('/api/vendor/parking-sessions/{id}', [VendorController::class, 'apiSession'])->name('vendor.sessions.detail');
+
+    // Phase 9: Vendor Reservations Portal
+    Route::get('/vendor/reservations', [VendorController::class, 'reservations'])->name('vendor.reservations');
+    Route::post('/vendor/reservations/{id}/check-in', [VendorController::class, 'checkInReservation'])->whereNumber('id')->name('vendor.reservations.check-in');
+    Route::post('/vendor/reservations/{id}/cancel', [VendorController::class, 'cancelReservation'])->whereNumber('id')->name('vendor.reservations.cancel');
+    Route::get('/api/vendor/reservations/poll', [VendorController::class, 'apiReservationsPoll'])->name('vendor.reservations.poll');
+    Route::get('/api/vendor/reservations/{id}', [VendorController::class, 'apiReservation'])->whereNumber('id')->name('vendor.reservations.detail');
 
     // Phase 2, Page 29: Vendor Transactions
     Route::get('/vendor/transactions', [VendorController::class, 'transactions'])->name('vendor.transactions');
@@ -279,6 +290,7 @@ Route::middleware(['auth', 'role:admin'])->group(function () {
     Route::post('/admin/locations', [AdminController::class, 'storeLocation'])->name('admin.locations.store');
     Route::put('/admin/locations/{id}', [AdminController::class, 'updateLocation'])->name('admin.locations.update');
     Route::patch('/admin/locations/{id}/status', [AdminController::class, 'updateLocationStatus'])->name('admin.locations.status');
+    Route::delete('/admin/locations/{id}', [AdminController::class, 'destroyLocation'])->name('admin.locations.destroy');
     Route::get('/admin/locations/export', [AdminController::class, 'exportLocations'])->name('admin.locations.export');
 
     // Phase 3, Page 41: Super Admin User Management

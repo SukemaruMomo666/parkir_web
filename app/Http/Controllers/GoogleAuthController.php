@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\Audit\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -14,6 +15,10 @@ use Laravel\Socialite\Two\InvalidStateException;
 
 class GoogleAuthController extends Controller
 {
+    public function __construct(
+        protected AuditLogger $auditLogger
+    ) {}
+
     /**
      * Redirect the user to the Google authentication consent screen.
      * Supports strictly separated login and register intents.
@@ -129,7 +134,14 @@ class GoogleAuthController extends Controller
                     }
                 }
 
-                if ($matchedUser->isSuspended()) {
+                if ($matchedUser->isInactive()) {
+                    $this->auditLogger->record(
+                        action: 'auth.oauth_login_failed',
+                        auditable: $matchedUser,
+                        newValues: ['provider' => 'google', 'reason' => 'inactive_or_suspended'],
+                        actor: $matchedUser
+                    );
+
                     return redirect()->route('login')->with(
                         'error',
                         'Akun Anda telah disuspensi. Silakan hubungi administrator platform NusaPark.'
@@ -138,6 +150,13 @@ class GoogleAuthController extends Controller
 
                 Auth::login($matchedUser, remember: true);
                 $request->session()->regenerate();
+
+                $this->auditLogger->record(
+                    action: 'auth.oauth_login_success',
+                    auditable: $matchedUser,
+                    newValues: ['provider' => 'google'],
+                    actor: $matchedUser
+                );
 
                 try {
                     $matchedUser->update([
@@ -157,7 +176,14 @@ class GoogleAuthController extends Controller
             // B. Cek kecocokan berdasarkan email akun lokal
             $existingUser = User::where('email', $googleEmail)->first();
             if ($existingUser) {
-                if ($existingUser->isSuspended()) {
+                if ($existingUser->isInactive()) {
+                    $this->auditLogger->record(
+                        action: 'auth.oauth_login_failed',
+                        auditable: $existingUser,
+                        newValues: ['provider' => 'google', 'reason' => 'inactive_or_suspended'],
+                        actor: $existingUser
+                    );
+
                     return redirect()->route('login')->with(
                         'error',
                         'Akun lokal yang cocok dengan email ini telah disuspensi. Silakan hubungi administrator.'
@@ -191,6 +217,13 @@ class GoogleAuthController extends Controller
 
                 Auth::login($existingUser, remember: true);
                 $request->session()->regenerate();
+
+                $this->auditLogger->record(
+                    action: 'auth.oauth_login_linked',
+                    auditable: $existingUser,
+                    newValues: ['provider' => 'google'],
+                    actor: $existingUser
+                );
 
                 return redirect()->intended($existingUser->dashboardRoute())->with(
                     'success',
@@ -240,6 +273,13 @@ class GoogleAuthController extends Controller
 
                 Auth::login($newUser, remember: true);
                 $request->session()->regenerate();
+
+                $this->auditLogger->record(
+                    action: 'auth.oauth_register',
+                    auditable: $newUser,
+                    newValues: ['provider' => 'google', 'account_type' => 'Driver'],
+                    actor: $newUser
+                );
 
                 return redirect()->to($newUser->dashboardRoute())->with(
                     'success',

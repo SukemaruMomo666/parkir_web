@@ -115,11 +115,11 @@
                     {{ count($areas) }} of {{ $metrics['total_areas'] ?? 0 }} Areas Showing
                 </span>
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hidden sm:inline">
-                    {{ $selectedFacility['name'] }}
+                    {{ $selectedFacility['name'] ?? 'All Facilities' }}
                 </span>
             </div>
             <p class="text-sm text-[var(--text-muted)] mt-1.5 max-w-3xl">
-                Configure and maintain parking area subdivisions, floor levels, dedicated zoning, and slot capacities within {{ $selectedFacility['name'] }}.
+                Configure and maintain parking area subdivisions, floor levels, dedicated zoning, and slot capacities within {{ $selectedFacility['name'] ?? 'your facilities' }}.
             </p>
         </div>
 
@@ -253,7 +253,7 @@
     <div class="p-4 sm:p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
         <form method="GET" action="/vendor/parking-areas" id="area-filters-form" class="space-y-3">
             <!-- Retain current facility context -->
-            <input type="hidden" name="facility" value="{{ $selectedFacility['id'] }}">
+            <input type="hidden" name="facility" value="{{ $selectedFacility['id'] ?? '' }}">
 
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                 
@@ -269,7 +269,7 @@
                            placeholder="Search area name, code, floor, description..." 
                            class="w-full pl-10 pr-9 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white transition-all text-slate-800 placeholder-slate-400">
                     @if($filters['q'])
-                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'], 'q' => ''])) }}" 
+                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'] ?? '', 'q' => ''])) }}" 
                        class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
                        title="Clear search">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -277,19 +277,15 @@
                     @endif
                 </div>
 
-                <!-- Area Type Filter -->
+                <!-- Vehicle Category Filter -->
                 <div class="md:col-span-2">
-                    <select name="type" 
-                            id="filter-type" 
+                    <select name="vehicle_category" 
                             onchange="this.form.submit()"
                             class="w-full px-3 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white transition-all text-slate-700">
-                        <option value="all" {{ $filters['type'] === 'all' ? 'selected' : '' }}>All Area Types</option>
-                        <option value="Basement" {{ $filters['type'] === 'Basement' ? 'selected' : '' }}>Basement</option>
-                        <option value="Above-Ground / Indoor" {{ $filters['type'] === 'Above-Ground / Indoor' ? 'selected' : '' }}>Indoor / Above-Ground</option>
-                        <option value="Outdoor / Surface" {{ $filters['type'] === 'Outdoor / Surface' ? 'selected' : '' }}>Outdoor Surface</option>
-                        <option value="EV Charging Zone" {{ $filters['type'] === 'EV Charging Zone' ? 'selected' : '' }}>EV Charging Zone</option>
-                        <option value="VIP / Valet Area" {{ $filters['type'] === 'VIP / Valet Area' ? 'selected' : '' }}>VIP / Valet Area</option>
-                        <option value="Motorcycle Zone" {{ $filters['type'] === 'Motorcycle Zone' ? 'selected' : '' }}>Motorcycle Zone</option>
+                        <option value="all" {{ ($filters['vehicle_category'] ?? 'all') === 'all' ? 'selected' : '' }}>All Vehicle Types</option>
+                        @foreach(config('parking.vehicle_categories', []) as $catKey => $catLabel)
+                            <option value="{{ $catKey }}" {{ ($filters['vehicle_category'] ?? 'all') === $catKey ? 'selected' : '' }}>{{ $catLabel }}</option>
+                        @endforeach
                     </select>
                 </div>
 
@@ -333,7 +329,7 @@
 
             <!-- Active Filter Chips -->
             @php
-                $hasActiveFilters = ($filters['q'] !== '') || ($filters['type'] !== 'all') || ($filters['status'] !== 'all') || ($filters['floor'] !== 'all') || ($filters['sort'] !== 'name_asc');
+                $hasActiveFilters = (($filters['q'] ?? '') !== '') || (($filters['type'] ?? 'all') !== 'all') || (($filters['vehicle_category'] ?? 'all') !== 'all') || (($filters['status'] ?? 'all') !== 'all') || (($filters['floor'] ?? 'all') !== 'all') || (($filters['sort'] ?? 'name_asc') !== 'name_asc');
             @endphp
 
             @if($hasActiveFilters)
@@ -343,7 +339,7 @@
                 @if($filters['q'])
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-[var(--accent)] font-semibold border border-blue-200">
                     Query: "{{ $filters['q'] }}"
-                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'], 'q' => ''])) }}" class="hover:text-blue-900">
+                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'] ?? '', 'q' => ''])) }}" class="hover:text-blue-900">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </a>
                 </span>
@@ -352,7 +348,7 @@
                 @if($filters['type'] !== 'all')
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200">
                     Type: {{ $filters['type'] }}
-                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'], 'type' => 'all'])) }}" class="hover:text-slate-900">
+                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'] ?? '', 'type' => 'all'])) }}" class="hover:text-slate-900">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </a>
                 </span>
@@ -361,13 +357,13 @@
                 @if($filters['floor'] !== 'all')
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold border border-slate-200">
                     Floor: {{ $filters['floor'] }}
-                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'], 'floor' => 'all'])) }}" class="hover:text-slate-900">
+                    <a href="/vendor/parking-areas?{{ http_build_query(array_merge($filters, ['facility' => $selectedFacility['id'] ?? '', 'floor' => 'all'])) }}" class="hover:text-slate-900">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </a>
                 </span>
                 @endif
 
-                <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] }}" class="text-xs text-[var(--accent)] hover:underline font-bold ml-1">
+                <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] ?? '' }}" class="text-xs text-[var(--accent)] hover:underline font-bold ml-1">
                     Reset All Filters
                 </a>
             </div>
@@ -385,15 +381,17 @@
             </div>
             <h3 class="text-base font-bold text-[var(--text)]">No parking areas match your criteria</h3>
             <p class="text-xs sm:text-sm text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-                No configured parking areas matched the specified query or filters for {{ $selectedFacility['name'] }}. Try resetting your filters or create a new parking area.
+                No configured parking areas matched the specified query or filters for {{ $selectedFacility['name'] ?? 'this facility' }}. Try resetting your filters or create a new parking area.
             </p>
             <div class="mt-5 flex items-center justify-center gap-3">
-                <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] }}" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all">
+                <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] ?? '' }}" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all">
                     Reset Filters
                 </a>
+                @if($selectedFacility)
                 <button type="button" onclick="openAddAreaModal()" class="px-4 py-2 rounded-xl bg-[var(--primary)] hover:bg-slate-800 text-white text-xs font-bold transition-all">
                     Add New Area
                 </button>
+                @endif
             </div>
         </div>
     @else
@@ -500,7 +498,7 @@
 
                     <!-- Sync Meta -->
                     <div class="pt-2 text-[11px] text-slate-400 flex items-center justify-between border-t border-slate-50">
-                        <span class="truncate">Parent: {{ $selectedFacility['name'] }}</span>
+                        <span class="truncate">Parent: {{ $selectedFacility['name'] ?? '' }}</span>
                         <span class="shrink-0 text-slate-400">{{ $area['last_updated'] ?? 'Synced' }}</span>
                     </div>
 
@@ -535,14 +533,14 @@
                         </button>
 
                         <!-- View Map Link (Page 23) -->
-                        <a href="/vendor/parking-map?facility={{ $selectedFacility['id'] }}&area={{ $area['id'] }}" 
+                        <a href="/vendor/parking-map?facility={{ $selectedFacility['id'] ?? '' }}&area={{ $area['id'] }}" 
                            class="p-1.5 rounded-xl border border-[var(--border)] bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
                            title="Inspect Internal Parking Map">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
                         </a>
 
                         <!-- Manage Slots Link (Page 24) -->
-                        <a href="/vendor/parking-slots?facility={{ $selectedFacility['id'] }}&area={{ $area['id'] }}" 
+                        <a href="/vendor/parking-slots?facility={{ $selectedFacility['id'] ?? '' }}&area={{ $area['id'] }}" 
                            class="px-3 py-1.5 rounded-xl bg-[var(--primary)] hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-2xs flex items-center gap-1 cursor-pointer"
                            title="Manage individual parking bays & sensors">
                             <span>Slots</span>
@@ -566,7 +564,7 @@
                 <div class="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between bg-slate-50">
                     <div>
                         <h3 class="text-base font-bold text-[var(--text)]">Add New Parking Area</h3>
-                        <p class="text-xs text-[var(--text-muted)]">Configure a subdivision zone for {{ $selectedFacility['name'] }}</p>
+                        <p class="text-xs text-[var(--text-muted)]">Configure a subdivision zone for {{ $selectedFacility['name'] ?? 'Facility' }}</p>
                     </div>
                     <button type="button" onclick="closeAddAreaModal()" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -576,7 +574,7 @@
                 <form method="POST" action="/vendor/parking-areas" id="form-add-area" class="p-6 space-y-4">
                     @csrf
                     <!-- Scoped to active facility -->
-                    <input type="hidden" name="facility_id" value="{{ $selectedFacility['id'] }}">
+                    <input type="hidden" name="facility_id" value="{{ $selectedFacility['id'] ?? '' }}">
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         
@@ -633,6 +631,18 @@
                                 <option value="EV Charging Zone">EV Charging Zone</option>
                                 <option value="VIP / Valet Area">VIP / Valet Area</option>
                                 <option value="Motorcycle Zone">Motorcycle Zone</option>
+                            </select>
+                        </div>
+
+                        <!-- Vehicle Category -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Vehicle Category <span class="text-red-500">*</span>
+                            </label>
+                            <select name="vehicle_category" required class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                                @foreach(config('parking.vehicle_categories', []) as $catKey => $catLabel)
+                                    <option value="{{ $catKey }}" {{ $catKey === 'car' ? 'selected' : '' }}>{{ $catLabel }}</option>
+                                @endforeach
                             </select>
                         </div>
 

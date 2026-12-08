@@ -540,7 +540,7 @@
                 </div>
 
                 <!-- Form -->
-                <form method="POST" action="/vendor/locations" id="form-add-location" class="p-6 space-y-4">
+                <form method="POST" action="/vendor/locations" enctype="multipart/form-data" id="form-add-location" class="p-6 space-y-4">
                     @csrf
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -573,15 +573,37 @@
                             <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                                 City / District <span class="text-red-500">*</span>
                             </label>
-                            <select name="city" required class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
-                                <option value="Jakarta Selatan">Jakarta Selatan</option>
-                                <option value="Jakarta Pusat">Jakarta Pusat</option>
-                                <option value="Jakarta Barat">Jakarta Barat</option>
-                                <option value="Jakarta Utara">Jakarta Utara</option>
-                                <option value="Jakarta Timur">Jakarta Timur</option>
-                                <option value="Tangerang">Tangerang</option>
-                                <option value="Bekasi">Bekasi</option>
-                            </select>
+                            <input type="text" name="city" required value="Jakarta Selatan" placeholder="e.g. Jakarta Selatan" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <!-- Province & Postal Code -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Province
+                            </label>
+                            <input type="text" name="province" value="DKI Jakarta" placeholder="e.g. DKI Jakarta" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Postal Code
+                            </label>
+                            <input type="text" name="postal_code" placeholder="e.g. 12190" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <!-- Coordinates -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Latitude
+                            </label>
+                            <input type="number" step="0.000001" name="latitude" placeholder="-6.2088" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Longitude
+                            </label>
+                            <input type="number" step="0.000001" name="longitude" placeholder="106.8456" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
                         </div>
 
                         <!-- Full Street Address -->
@@ -695,7 +717,7 @@
                         </div>
 
                         <!-- Operational Status -->
-                        <div class="sm:col-span-2">
+                        <div>
                             <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                                 Initial Operational Status
                             </label>
@@ -704,6 +726,22 @@
                                 <option value="Maintenance">Under Maintenance (Gates restricted)</option>
                                 <option value="Inactive">Inactive / Pending Launch</option>
                             </select>
+                        </div>
+
+                        <!-- Location Photo -->
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Facility Photo <span class="text-slate-400 font-normal">(JPG/PNG/WEBP, max 2MB)</span>
+                            </label>
+                            <input type="file" name="photo" accept="image/png,image/jpeg,image/webp" class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs text-slate-700">
+                        </div>
+
+                        <!-- Description -->
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Description
+                            </label>
+                            <textarea name="description" rows="2" placeholder="Facility entrance notes or zoning details..." class="w-full px-3.5 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800"></textarea>
                         </div>
 
                     </div>
@@ -740,7 +778,7 @@
                     </button>
                 </div>
 
-                <form method="POST" id="form-edit-location" action="" class="p-6 space-y-4">
+                <form method="POST" id="form-edit-location" enctype="multipart/form-data" action="" class="p-6 space-y-4">
                     @csrf
                     @method('PUT')
 
@@ -805,6 +843,27 @@
                                 Supervisor Phone
                             </label>
                             <input type="text" name="contact_phone" id="edit-contact-phone" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Latitude
+                            </label>
+                            <input type="number" step="0.000001" name="latitude" id="edit-latitude" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Longitude
+                            </label>
+                            <input type="number" step="0.000001" name="longitude" id="edit-longitude" class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border)] bg-slate-50 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:bg-white text-slate-800">
+                        </div>
+
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                                Update Photo <span class="text-slate-400 font-normal">(Optional)</span>
+                            </label>
+                            <input type="file" name="photo" accept="image/png,image/jpeg,image/webp" class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs text-slate-700">
                         </div>
 
                     </div>
@@ -933,6 +992,8 @@
         document.getElementById('edit-status').value = fac.status;
         document.getElementById('edit-contact-person').value = fac.contact_person || '';
         document.getElementById('edit-contact-phone').value = fac.contact_phone || '';
+        document.getElementById('edit-latitude').value = fac.latitude ?? '';
+        document.getElementById('edit-longitude').value = fac.longitude ?? '';
 
         document.getElementById('modal-edit-location').classList.remove('hidden');
     }

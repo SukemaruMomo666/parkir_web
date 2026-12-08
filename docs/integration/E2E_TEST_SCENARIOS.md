@@ -1,0 +1,10 @@
+# End-to-End Test Scenarios (Phase 13)
+
+Automated verification lives in `tests/Feature/Phase13SystemIntegrationAndE2ETest.php`:
+
+1. **Auth & RBAC Matrix (`test_01`)**: Verifies `401` on unauthenticated API calls, `/login` redirect on unauthenticated web calls, `403` when Driver accesses `/vendor/*`, `/admin/*`, or `/api/v1/events`, and `200` for Super Admin, Vendor Owner, and Vendor Staff within authorized portals.
+2. **Multi-Tenant Isolation (`test_02`)**: Verifies Vendor B cannot view Vendor A's reservations in `/vendor/reservations`, receives `403` querying Vendor A's IoT devices (`/api/v1/iot/devices/{id}`), and never sees Vendor A's events on `/api/v1/events`.
+3. **Full Parking Entry-to-Exit E2E (`test_03`)**: ANPR entry -> `ParkingSession` active -> `ParkingSlot` occupied -> `VEHICLE_ENTERED` notification -> payment initiation `/api/v1/payments` -> HMAC-signed webhook `/api/v1/webhooks/payments/sandbox` -> `PAYMENT_COMPLETED` & `EXIT_AUTHORIZED` notifications -> `/api/v1/iot/gates/scan-ticket` -> `/api/v1/iot/gates/sensor-events` (`vehicle_passed`) -> `ParkingSession` completed -> slot released (`available`) -> `VEHICLE_EXITED` notification + `AuditLog`.
+4. **Full Reservation-to-Exit E2E (`test_04`)**: Location discovery `/api/v1/parking/locations` -> reservation creation `/api/v1/reservations` -> payment + signed webhook confirmation -> `/api/v1/iot/gates/scan-reservation` -> session active -> exit scan + `vehicle_passed` -> reservation & session completed + slot available.
+5. **IoT Failure & Recovery E2E (`test_05`)**: Gate command failure `/api/v1/iot/devices/commands/{id}/result` -> `GATE_ERROR` system event -> heartbeat timeout -> `php artisan iot:check-offline` -> `DEVICE_OFFLINE` event -> `/api/v1/iot/devices/heartbeat` recovery -> `DEVICE_ONLINE` event.
+6. **Security E2E (`test_06`)**: Query-string device credential rejection (`400`), forged webhook HMAC signature rejection (`401`), cross-user IDOR (`403`), SQL injection payload safely parameterized (`200` / 0 leak), and `[REDACTED]` secret masking inside `system_events` & `notifications`.

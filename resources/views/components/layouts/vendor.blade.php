@@ -120,6 +120,17 @@
                             @endif
                         </a>
 
+                        <a href="/vendor/parking-rates" 
+                           class="flex items-center justify-between px-3 py-2 rounded-xl transition-colors {{ $activeNav === 'rates' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-[var(--primary)]' }}">
+                            <div class="flex items-center gap-2.5">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                                <span>Parking Rates</span>
+                            </div>
+                            @if($activeNav !== 'rates')
+                            <span class="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[var(--accent)] font-semibold">Live</span>
+                            @endif
+                        </a>
+
                         <a href="/vendor/anpr" 
                            class="flex items-center justify-between px-3 py-2 rounded-xl transition-colors {{ $activeNav === 'anpr' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-[var(--primary)]' }}">
                             <div class="flex items-center gap-2.5">
@@ -149,6 +160,17 @@
                                 <span>Parking Sessions</span>
                             </div>
                             @if($activeNav !== 'sessions')
+                            <span class="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[var(--accent)] font-semibold">Live</span>
+                            @endif
+                        </a>
+
+                        <a href="/vendor/reservations" 
+                           class="flex items-center justify-between px-3 py-2 rounded-xl transition-colors {{ $activeNav === 'reservations' ? 'bg-[var(--primary)] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 hover:text-[var(--primary)]' }}">
+                            <div class="flex items-center gap-2.5">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                                <span>Reservations</span>
+                            </div>
+                            @if($activeNav !== 'reservations')
                             <span class="text-[9px] px-1.5 py-0.5 rounded bg-blue-50 text-[var(--accent)] font-semibold">Live</span>
                             @endif
                         </a>

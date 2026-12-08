@@ -244,6 +244,24 @@
                     </div>
                 </div>
 
+                <!-- Vehicle Category Selector -->
+                <div class="relative min-w-[140px]">
+                    <select name="vehicle_category"
+                            id="vehicleCategoryFilter"
+                            onchange="this.form.submit()"
+                            class="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 pr-8 font-semibold text-slate-700 appearance-none focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 cursor-pointer">
+                        <option value="all">All Vehicles</option>
+                        @foreach($vehicleCategories ?? config('parking.vehicle_categories', []) as $catKey => $catLabel)
+                            <option value="{{ $catKey }}" {{ ($filters['vehicle_category'] ?? 'all') === $catKey ? 'selected' : '' }}>
+                                {{ $catLabel }}
+                            </option>
+                        @endforeach
+                    </select>
+                    <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-400">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </div>
+                </div>
+
                 <!-- Submit / Clear Button -->
                 <button type="submit" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors">
                     Filter
@@ -383,8 +401,8 @@
                         <!-- Capacity & Live Occupancy Snapshot -->
                         <div class="grid grid-cols-2 gap-2 text-xs">
                             <div class="p-2.5 bg-slate-50 rounded-xl border border-slate-200/70">
-                                <div class="text-[10px] text-slate-400 font-medium">Bay Capacity</div>
-                                <div class="font-bold text-slate-900 font-mono text-sm mt-0.5" id="summaryLocCapacity">{{ number_format($selectedLocation['total_capacity'], 0, ',', '.') }} Bays</div>
+                                <div class="text-[10px] text-slate-400 font-medium">Available / Capacity</div>
+                                <div class="font-bold text-emerald-700 font-mono text-sm mt-0.5" id="summaryLocCapacity">{{ number_format($selectedLocation['available'] ?? 0, 0, ',', '.') }} / {{ number_format($selectedLocation['total_capacity'], 0, ',', '.') }} Bays</div>
                             </div>
                             <div class="p-2.5 bg-slate-50 rounded-xl border border-slate-200/70">
                                 <div class="text-[10px] text-slate-400 font-medium">Current Occupancy</div>
@@ -613,7 +631,7 @@
                         <div class="font-bold text-slate-900">${loc.name}</div>
                         <div class="text-[10px] text-slate-500">${loc.city} • <span class="font-mono">${loc.code}</span></div>
                         <div class="mt-1 flex items-center justify-between text-[11px]">
-                            <span class="font-mono font-bold text-slate-800">${loc.total_capacity} Bays</span>
+                            <span class="font-mono font-bold text-slate-800">${loc.areas_count || 0} Areas · ${loc.available || 0}/${loc.total_capacity} Avail</span>
                             <span class="font-bold ${loc.status === 'Operational' ? 'text-emerald-600' : (loc.status === 'Attention Required' ? 'text-amber-600' : 'text-rose-600')}">${loc.status}</span>
                         </div>
                     </div>
@@ -661,7 +679,7 @@
             document.getElementById('summaryLocCity').textContent = `${loc.city}, ${loc.province}`;
             document.getElementById('summaryLocVendor').textContent = loc.vendor_name;
             document.getElementById('summaryLocTier').textContent = `${loc.vendor_tier} • ${loc.vendor_id}`;
-            document.getElementById('summaryLocCapacity').textContent = `${Number(loc.total_capacity).toLocaleString()} Bays`;
+            document.getElementById('summaryLocCapacity').textContent = `${Number(loc.available || 0).toLocaleString()} / ${Number(loc.total_capacity).toLocaleString()} Bays`;
             
             const occRate = loc.total_capacity > 0 ? Math.round((loc.occupied / loc.total_capacity) * 100 * 10) / 10 : 0;
             document.getElementById('summaryLocOccupied').innerHTML = `${Number(loc.occupied).toLocaleString()} <span class="text-[11px] font-normal text-slate-400 font-sans">(${occRate}%)</span>`;

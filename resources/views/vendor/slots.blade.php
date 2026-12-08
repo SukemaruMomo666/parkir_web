@@ -109,7 +109,7 @@
             </div>
 
             <!-- Quick Jump to Parking Map -->
-            <a href="/vendor/parking-map?facility={{ $facilityId }}{{ $areaId !== 'all' ? '&area=' . $areaId : '' }}" 
+            <a href="/vendor/parking-map?facility={{ $facilityId ?? '' }}{{ ($areaId ?? 'all') !== 'all' ? '&area=' . $areaId : '' }}" 
                class="px-3 py-2 rounded-xl border border-[var(--border)] text-slate-600 hover:text-[var(--primary)] hover:bg-slate-100 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                title="View floor schematic on Map">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
@@ -117,7 +117,7 @@
             </a>
 
             <!-- Quick Jump to Areas -->
-            <a href="/vendor/parking-areas?facility={{ $facilityId }}" 
+            <a href="/vendor/parking-areas?facility={{ $facilityId ?? '' }}" 
                class="px-3 py-2 rounded-xl border border-[var(--border)] text-slate-600 hover:text-[var(--primary)] hover:bg-slate-100 text-xs font-semibold flex items-center gap-1.5 transition-colors"
                title="Configure Parking Areas">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
@@ -146,7 +146,7 @@
                     Showing {{ $pagination['from'] }} - {{ $pagination['to'] }} of {{ $pagination['total'] }} Slots
                 </span>
                 <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hidden sm:inline">
-                    {{ $selectedFacility['name'] }}
+                    {{ $selectedFacility['name'] ?? 'All Facilities' }}
                 </span>
             </div>
             <p class="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
@@ -368,12 +368,12 @@
                         Active filters applied
                     </span>
                     @else
-                    <span>Showing configured spaces for <strong>{{ $selectedFacility['name'] }}</strong></span>
+                    <span>Showing configured spaces for <strong>{{ $selectedFacility['name'] ?? 'your facilities' }}</strong></span>
                     @endif
                 </div>
                 <div class="flex items-center gap-2">
                     @if($hasActiveFilters)
-                    <a href="/vendor/parking-slots?facility={{ $facilityId }}" 
+                    <a href="/vendor/parking-slots?facility={{ $facilityId ?? '' }}" 
                        class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-semibold transition-colors">
                         Clear Filters
                     </a>
@@ -809,7 +809,7 @@
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">Assigned Facility</label>
                         <input type="text" 
-                               value="{{ $selectedFacility['name'] }} ({{ $selectedFacility['city'] }})" 
+                               value="{{ ($selectedFacility['name'] ?? 'No Facility') }} ({{ ($selectedFacility['city'] ?? '-') }})" 
                                disabled 
                                class="w-full px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-600 cursor-not-allowed">
                     </div>
@@ -858,7 +858,8 @@
                                     class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-white text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
                                 <option value="standard">Standard Car Bay</option>
                                 <option value="motorcycle">Motorcycle Bay</option>
-                                <option value="vip">VIP & Accessible Bay</option>
+                                <option value="suv">SUV / MPV Bay</option>
+                                <option value="truck">Truck / Commercial</option>
                                 <option value="ev">EV Fast Charging Bay</option>
                             </select>
                         </div>
@@ -985,7 +986,8 @@
                                     class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-white text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
                                 <option value="standard">Standard Car Bay</option>
                                 <option value="motorcycle">Motorcycle Bay</option>
-                                <option value="vip">VIP & Accessible Bay</option>
+                                <option value="suv">SUV / MPV Bay</option>
+                                <option value="truck">Truck / Commercial</option>
                                 <option value="ev">EV Fast Charging Bay</option>
                             </select>
                         </div>

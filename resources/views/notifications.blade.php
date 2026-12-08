@@ -468,6 +468,22 @@
                 }
             });
         }
+
+        // Lightweight HTTP polling (15s) to sync unread count without WebSocket dependencies
+        setInterval(async () => {
+            try {
+                const res = await fetch('/api/notifications/unread-count', {
+                    headers: { 'Accept': 'application/json' },
+                    credentials: 'same-origin'
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                const badge = document.getElementById('driver-unread-badge');
+                if (badge && typeof data.unread === 'number') {
+                    badge.textContent = data.unread;
+                }
+            } catch (_) {}
+        }, 15000);
     </script>
     @endpush
 

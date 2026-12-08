@@ -21,6 +21,12 @@
 /storage/*.key
 /storage/pail
 /vendor
+*.jks
+*.keystore
+/mobile/android/key.properties
+/mobile/android/app/google-services.json
+*.sql.gz
+*.sql.gz.enc
 _ide_helper.php
 Homestead.json
 Homestead.yaml

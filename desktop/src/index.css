@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+:root {
+  --np-primary: #0F172A;
+  --np-primary-light: #1E293B;
+  --np-accent: #2563EB;
+  --np-accent-hover: #1D4ED8;
+  --np-success: #10B981;
+  --np-warning: #F59E0B;
+  --np-danger: #EF4444;
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Custom sleek scrollbars for NOC tables and telemetry panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}

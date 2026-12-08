@@ -1,5 +1,9 @@
 <x-layouts.vendor activeNav="map" title="Parking Map - NusaPark Enterprise">
 
+    @push('styles')
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+    @endpush
+
     <!-- Flash Notifications -->
     @if(session('success'))
     <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start justify-between gap-3 shadow-xs animate-fade-in" role="alert">
@@ -63,10 +67,22 @@
 
         <!-- Selectors Toolbar -->
         <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Vehicle Category Filter -->
+            <div class="relative min-w-[160px]">
+                <select id="vehicle-category-map-select"
+                        onchange="window.location.href = '/vendor/parking-map?facility={{ $selectedFacility['id'] ?? '' }}&area={{ $selectedArea['id'] ?? '' }}&vehicle_category=' + this.value"
+                        class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 hover:bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] transition-all cursor-pointer">
+                    <option value="all" {{ ($vehicleCategory ?? 'all') === 'all' ? 'selected' : '' }}>All Vehicle Types</option>
+                    @foreach(config('parking.vehicle_categories', []) as $catKey => $catLabel)
+                        <option value="{{ $catKey }}" {{ ($vehicleCategory ?? 'all') === $catKey ? 'selected' : '' }}>{{ $catLabel }}</option>
+                    @endforeach
+                </select>
+            </div>
+
             <!-- Facility Switcher -->
             <div class="relative min-w-[200px] flex-1 sm:flex-none">
                 <select id="facility-map-select" 
-                        onchange="window.location.href = '/vendor/parking-map?facility=' + this.value"
+                        onchange="window.location.href = '/vendor/parking-map?facility=' + this.value + '&vehicle_category={{ $vehicleCategory ?? 'all' }}'"
                         class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 hover:bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] transition-all cursor-pointer">
                     @foreach($facilities as $f)
                         <option value="{{ $f['id'] }}" {{ ($selectedFacility['id'] ?? '') === $f['id'] ? 'selected' : '' }}>
@@ -79,7 +95,7 @@
             <!-- Area / Floor Switcher -->
             <div class="relative min-w-[200px] flex-1 sm:flex-none">
                 <select id="area-map-select" 
-                        onchange="window.location.href = '/vendor/parking-map?facility={{ $selectedFacility['id'] }}&area=' + this.value"
+                        onchange="window.location.href = '/vendor/parking-map?facility={{ $selectedFacility['id'] ?? '' }}&area=' + this.value + '&vehicle_category={{ $vehicleCategory ?? 'all' }}'"
                         class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 hover:bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] transition-all cursor-pointer">
                     @foreach($areas as $a)
                         <option value="{{ $a['id'] }}" {{ ($selectedArea['id'] ?? '') === $a['id'] ? 'selected' : '' }}>
@@ -90,7 +106,7 @@
             </div>
 
             <!-- Link to Page 22 Areas -->
-            <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] }}" 
+            <a href="/vendor/parking-areas?facility={{ $selectedFacility['id'] ?? '' }}" 
                class="px-3 py-2 rounded-xl border border-[var(--border)] bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5"
                title="Configure parking areas">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
@@ -122,7 +138,7 @@
                 </span>
             </div>
             <p class="text-sm text-[var(--text-muted)] mt-1.5 max-w-3xl">
-                Monitor parking space availability and internal facility layout across {{ $selectedFacility['name'] }} · {{ $selectedArea['name'] }}.
+                Monitor parking space availability and internal facility layout across {{ $selectedFacility['name'] ?? 'your facilities' }} · {{ $selectedArea['name'] ?? 'All Areas' }}.
             </p>
         </div>
 
@@ -130,7 +146,7 @@
         <div class="flex items-center gap-2.5 shrink-0">
             <div class="text-right hidden sm:block">
                 <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Telemetry Freshness</div>
-                <div class="text-xs font-medium text-slate-700" id="sync-timestamp">{{ $mapData['last_updated'] }}</div>
+                <div class="text-xs font-medium text-slate-700" id="sync-timestamp">{{ $mapData['last_updated'] ?? now()->format('d M Y, H:i') . ' WIB' }}</div>
             </div>
 
             <!-- Real Refresh Button -->
@@ -155,9 +171,9 @@
         <div class="p-3.5 sm:p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
             <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Layout Bays</span>
             <div class="text-xl sm:text-2xl font-extrabold text-[var(--text)] tracking-tight mt-1">
-                {{ $mapData['summary']['total_slots'] }}
+                {{ $mapData['summary']['total_slots'] ?? 0 }}
             </div>
-            <div class="text-[11px] text-slate-500 mt-0.5">{{ $selectedArea['floor'] }} mapped</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">{{ $selectedArea['floor'] ?? 'No Area' }} mapped</div>
         </div>
 
         <!-- Available Spaces -->
@@ -167,7 +183,7 @@
                 <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
             </div>
             <div class="text-xl sm:text-2xl font-extrabold text-emerald-600 tracking-tight mt-1">
-                {{ $mapData['summary']['available_count'] }}
+                {{ $mapData['summary']['available_count'] ?? 0 }}
             </div>
             <div class="text-[11px] text-emerald-700 font-medium mt-0.5">Ready for entry</div>
         </div>
@@ -179,7 +195,7 @@
                 <span class="w-2 h-2 rounded-full bg-slate-500"></span>
             </div>
             <div class="text-xl sm:text-2xl font-extrabold text-slate-800 tracking-tight mt-1">
-                {{ $mapData['summary']['occupied_count'] }}
+                {{ $mapData['summary']['occupied_count'] ?? 0 }}
             </div>
             <div class="text-[11px] text-slate-500 mt-0.5">Active vehicles</div>
         </div>
@@ -191,7 +207,7 @@
                 <span class="w-2 h-2 rounded-full bg-blue-500"></span>
             </div>
             <div class="text-xl sm:text-2xl font-extrabold text-[var(--accent)] tracking-tight mt-1">
-                {{ $mapData['summary']['reserved_count'] }}
+                {{ $mapData['summary']['reserved_count'] ?? 0 }}
             </div>
             <div class="text-[11px] text-blue-700 font-medium mt-0.5">Held for drivers</div>
         </div>
@@ -203,13 +219,25 @@
                 <span class="w-2 h-2 rounded-full bg-amber-500"></span>
             </div>
             <div class="text-xl sm:text-2xl font-extrabold text-amber-600 tracking-tight mt-1">
-                {{ $mapData['summary']['maintenance_count'] }}
+                {{ $mapData['summary']['maintenance_count'] ?? 0 }}
             </div>
             <div class="text-[11px] text-amber-700 font-medium mt-0.5">
-                {{ $mapData['summary']['maintenance_count'] > 0 ? 'Sensor Check' : 'All Clear' }}
+                {{ ($mapData['summary']['maintenance_count'] ?? 0) > 0 ? 'Sensor Check' : 'All Clear' }}
             </div>
         </div>
 
+    </div>
+
+    <!-- ================= VENDOR GEOGRAPHIC OPENSTREETMAP OVERVIEW ================= -->
+    <div class="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
+        <div class="flex items-center justify-between">
+            <div>
+                <h2 class="text-sm font-extrabold text-[var(--text)]">Geographic Facility Map (OpenStreetMap)</h2>
+                <p class="text-xs text-[var(--text-muted)]">Real-time valid slot availability and area distribution across your locations.</p>
+            </div>
+            <span class="text-[11px] font-mono text-slate-500">{{ count($locationsGeo ?? []) }} Location(s)</span>
+        </div>
+        <div id="vendorLeafletMap" class="w-full h-64 rounded-xl border border-[var(--border)] bg-slate-100 z-10"></div>
     </div>
 
     <!-- ================= MAP TOOLBAR, FILTERS & LEGEND ================= -->
@@ -233,19 +261,19 @@
                 <!-- Status Filter Pills -->
                 <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold overflow-x-auto max-w-full">
                     <button type="button" onclick="setStatusFilter('all')" id="btn-status-all" class="px-2.5 py-1 rounded-lg bg-white text-slate-800 shadow-2xs transition-all cursor-pointer">
-                        All ({{ $mapData['summary']['total_slots'] }})
+                        All ({{ $mapData['summary']['total_slots'] ?? 0 }})
                     </button>
                     <button type="button" onclick="setStatusFilter('available')" id="btn-status-available" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-all cursor-pointer">
-                        Available ({{ $mapData['summary']['available_count'] }})
+                        Available ({{ $mapData['summary']['available_count'] ?? 0 }})
                     </button>
                     <button type="button" onclick="setStatusFilter('occupied')" id="btn-status-occupied" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-all cursor-pointer">
-                        Occupied ({{ $mapData['summary']['occupied_count'] }})
+                        Occupied ({{ $mapData['summary']['occupied_count'] ?? 0 }})
                     </button>
                     <button type="button" onclick="setStatusFilter('reserved')" id="btn-status-reserved" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-all cursor-pointer">
-                        Reserved ({{ $mapData['summary']['reserved_count'] }})
+                        Reserved ({{ $mapData['summary']['reserved_count'] ?? 0 }})
                     </button>
                     <button type="button" onclick="setStatusFilter('maintenance')" id="btn-status-maintenance" class="px-2.5 py-1 rounded-lg text-slate-600 hover:text-slate-900 transition-all cursor-pointer">
-                        Maint. ({{ $mapData['summary']['maintenance_count'] }})
+                        Maint. ({{ $mapData['summary']['maintenance_count'] ?? 0 }})
                     </button>
                 </div>
             </div>
@@ -322,7 +350,7 @@
         <div class="absolute top-4 left-4 z-10 flex items-center gap-2 pointer-events-none select-none">
             <div class="px-3 py-1.5 rounded-xl bg-white/90 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center gap-2 text-xs font-bold text-slate-700">
                 <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span>{{ $selectedArea['floor'] }} · {{ $selectedArea['name'] }}</span>
+                <span>{{ $selectedArea['floor'] ?? 'Area' }} · {{ $selectedArea['name'] ?? 'All Areas' }}</span>
             </div>
             <div class="px-2.5 py-1.5 rounded-xl bg-white/90 backdrop-blur-xs border border-slate-200 shadow-xs flex items-center gap-1 text-[11px] font-bold text-slate-600">
                 <span>N</span>
@@ -368,7 +396,7 @@
                             <span class="text-[10px] font-normal text-slate-400">12 Bays</span>
                         </div>
                         <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2">
-                            @foreach(array_slice($mapData['slots'], 0, 12) as $slot)
+                            @foreach(array_slice($mapData['slots'] ?? [], 0, 12) as $slot)
                                 <button type="button" 
                                         id="slot-node-{{ $slot['id'] }}"
                                         onclick="selectSlot('{{ $slot['id'] }}')"
@@ -432,7 +460,7 @@
                             <span class="text-[10px] font-normal text-slate-400">12 Bays</span>
                         </div>
                         <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-2">
-                            @foreach(array_slice($mapData['slots'], 12, 12) as $slot)
+                            @foreach(array_slice($mapData['slots'] ?? [], 12, 12) as $slot)
                                 <button type="button" 
                                         id="slot-node-{{ $slot['id'] }}"
                                         onclick="selectSlot('{{ $slot['id'] }}')"
@@ -487,7 +515,7 @@
                                 <span class="text-[10px] font-normal text-slate-400">6 Bays</span>
                             </div>
                             <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                                @foreach(array_slice($mapData['slots'], 24, 6) as $slot)
+                                @foreach(array_slice($mapData['slots'] ?? [], 24, 6) as $slot)
                                     <button type="button" 
                                             id="slot-node-{{ $slot['id'] }}"
                                             onclick="selectSlot('{{ $slot['id'] }}')"
@@ -525,7 +553,7 @@
                                 <span class="text-[10px] font-normal text-slate-400">6 Bays</span>
                             </div>
                             <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                                @foreach(array_slice($mapData['slots'], 30, 6) as $slot)
+                                @foreach(array_slice($mapData['slots'] ?? [], 30, 6) as $slot)
                                     <button type="button" 
                                             id="slot-node-{{ $slot['id'] }}"
                                             onclick="selectSlot('{{ $slot['id'] }}')"
@@ -578,7 +606,7 @@
                     <span>Ultrasonic Loop Telemetry Active</span>
                 </span>
                 <span class="text-slate-300">•</span>
-                <span>Facility: <strong>{{ $selectedFacility['name'] }}</strong></span>
+                <span>Facility: <strong>{{ $selectedFacility['name'] ?? 'None' }}</strong></span>
             </div>
             <div class="flex items-center gap-2 text-[11px] text-slate-400">
                 <span>Hold space / drag to pan workspace</span>
@@ -623,9 +651,35 @@
     </div>
 
 @push('scripts')
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
+    // Vendor OpenStreetMap Geographic Markers
+    const vendorLocationsGeo = @json($locationsGeo ?? []);
+    document.addEventListener('DOMContentLoaded', function() {
+        const container = document.getElementById('vendorLeafletMap');
+        if (!container || typeof L === 'undefined') return;
+        const vMap = L.map('vendorLeafletMap').setView([-6.2088, 106.8456], 11);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
+        }).addTo(vMap);
+        const bounds = [];
+        vendorLocationsGeo.forEach(loc => {
+            if (loc.coordinates && typeof loc.coordinates.lat === 'number' && typeof loc.coordinates.lng === 'number') {
+                const pt = [loc.coordinates.lat, loc.coordinates.lng];
+                bounds.push(pt);
+                L.marker(pt).addTo(vMap).bindPopup(
+                    `<div class="text-xs"><strong>${loc.name}</strong><br>${loc.code} · ${loc.status}<br>Areas: ${loc.areas_count || 0} | Avail: ${loc.available || 0}/${loc.total_capacity || 0}</div>`
+                );
+            }
+        });
+        if (bounds.length > 0) {
+            vMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+        }
+    });
+
     // Global Slot Data Map
-    const slotsMap = @json(collect($mapData['slots'])->keyBy('id'));
+    const slotsMap = @json(collect($mapData['slots'] ?? [])->keyBy('id'));
     let currentSelectedSlotId = null;
     let currentStatusFilter = 'all';
     let currentZoom = 1.0;
@@ -829,7 +883,7 @@
 
                 <!-- Direct Action -->
                 <div class="pt-2 flex items-center gap-2">
-                    <a href="/vendor/parking-slots?facility={{ $facilityId }}&q=${encodeURIComponent(slot.code)}" 
+                    <a href="/vendor/parking-slots?facility={{ $facilityId ?? '' }}&q=${encodeURIComponent(slot.code)}" 
                        class="flex-1 py-2.5 px-4 rounded-xl bg-blue-50 hover:bg-blue-100 text-[var(--accent)] text-xs font-bold text-center transition-colors">
                         Manage in Slots &rarr;
                     </a>

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Vehicle extends Model
 {
@@ -25,12 +26,22 @@ class Vehicle extends Model
     protected $fillable = [
         'user_id',
         'plate_number',
+        'plate_normalized',
         'type',
         'make',
         'model',
         'color',
         'is_default',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (Vehicle $vehicle): void {
+            if (! empty($vehicle->plate_number)) {
+                $vehicle->plate_normalized = strtoupper((string) preg_replace('/[^A-Z0-9]/i', '', $vehicle->plate_number));
+            }
+        });
+    }
 
     /**
      * Get the attributes that should be cast.
@@ -50,6 +61,16 @@ class Vehicle extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function parkingSessions(): HasMany
+    {
+        return $this->hasMany(ParkingSession::class);
+    }
+
+    public function reservations(): HasMany
+    {
+        return $this->hasMany(Reservation::class);
     }
 
     /**

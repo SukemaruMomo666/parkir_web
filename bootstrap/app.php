@@ -13,9 +13,23 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
+
+        if ($proxies = env('TRUSTED_PROXIES')) {
+            $middleware->trustProxies(
+                at: $proxies === '*'
+                    ? '*'
+                    : array_values(array_filter(array_map('trim', explode(',', (string) $proxies)))),
+            );
+        }
+
         $middleware->alias([
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'auth.api' => \App\Http\Middleware\AuthenticateApiToken::class,
+            'auth.device' => \App\Http\Middleware\AuthenticateIoTDevice::class,
+            'tenant' => \App\Http\Middleware\ResolveTenantContext::class,
+            'permission' => \App\Http\Middleware\RequirePermission::class,
+            'ability' => \App\Http\Middleware\CheckTokenAbility::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

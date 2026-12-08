@@ -1,0 +1,13 @@
+# ==============================================================================
+# NusaPark Scheduler & Backup Cron Template
+# Install into deploy user or /etc/cron.d/nusapark on production VPS.
+# ==============================================================================
+
+# 1. Laravel Scheduler (drives iot:check-offline, reservations:process-lifecycle, anpr:prune-captures)
+* * * * * www-data cd /var/www/nusapark && php artisan schedule:run >> /dev/null 2>&1
+
+# 2. Automated Daily MySQL Backup (encrypted when BACKUP_ENCRYPTION_PASSPHRASE is exported)
+0 2 * * * root BACKUP_DIR=/var/backups/nusapark/mysql /var/www/nusapark/scripts/backup-mysql.sh >> /var/log/nusapark-backup.log 2>&1
+
+# 3. Shared Hosting Alternative (ONLY if Supervisor daemon is unavailable on host):
+# * * * * * cd /home/USER/nusapark && php artisan queue:work --stop-when-empty --tries=3 --timeout=55 >> /dev/null 2>&1

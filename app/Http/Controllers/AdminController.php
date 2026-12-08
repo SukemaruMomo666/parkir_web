@@ -2,19 +2,51 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\DeviceConnectionStatus;
+use App\Enums\DeviceOperationalStatus;
+use App\Enums\TransactionStatus;
+use App\Models\IoTDevice;
+use App\Models\Location;
+use App\Models\Notification;
+use App\Models\SystemEvent;
+use App\Models\Transaction;
+use App\Models\User;
+use App\Models\Vendor;
 use App\Services\AdminService;
-use Illuminate\Http\Request;
-use Illuminate\View\View;
+use App\Services\IoT\IoTDeviceManagementService;
+use App\Services\IoT\IoTWebPresenter;
+use App\Services\Parking\LocationManagementService;
+use App\Services\Parking\ParkingAvailabilityService;
+use App\Services\Parking\ParkingDomainHelper;
+use App\Services\Parking\ParkingWebPresenter;
+use App\Services\Parking\TransactionWebPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class AdminController extends Controller
 {
     protected AdminService $adminService;
 
-    public function __construct(AdminService $adminService)
-    {
+    public function __construct(
+        AdminService $adminService,
+        protected LocationManagementService $locationService,
+        protected ParkingAvailabilityService $availabilityService,
+        protected IoTDeviceManagementService $iotDeviceService,
+    ) {
         $this->adminService = $adminService;
+    }
+
+    protected function resolveAdminUser(Request $request): User
+    {
+        /** @var User $user */
+        $user = $request->user() ?? Auth::user();
+
+        return $user;
     }
 
     /**
@@ -86,38 +118,77 @@ class AdminController extends Controller
     }
 
     /**
-     * Display the Super Admin Indonesia Map (Page 38).
+     * Display the Super Admin Indonesia Map (Page 38) from real database.
      */
     public function map(Request $request): View
     {
+        $actor = $this->resolveAdminUser($request);
         $filters = [
-            'q' => $request->query('q', ''),
-            'province' => $request->query('province', 'all'),
-            'status' => $request->query('status', 'all'),
-            'vendor' => $request->query('vendor', 'all'),
+            'q' => trim((string) $request->query('q', '')),
+            'province' => (string) $request->query('province', 'all'),
+            'status' => (string) $request->query('status', 'all'),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'vehicle_category' => (string) $request->query('vehicle_category', 'all'),
         ];
 
         $selectedId = $request->query('selected');
-        $filteredLocations = $this->adminService->filterLocations($filters);
-        $summaryMetrics = $this->adminService->getLocationSummaryMetrics($filteredLocations);
-        $operators = $this->adminService->getOperatorFilterOptions();
-        $regions = AdminService::REGIONS;
+        $markers = $this->availabilityService->getMapMarkersForActor($actor, [
+            'q' => $filters['q'],
+            'province' => $filters['province'],
+            'status' => $filters['status'],
+            'vendor_id' => $filters['vendor'],
+            'vehicle_category' => $filters['vehicle_category'],
+        ]);
+
+        // Ensure string id parity for Blade/JS comparisons
+        $filteredLocations = array_map(function (array $m) {
+            $m['id'] = (string) $m['id'];
+            $m['vendor_id'] = (string) $m['vendor_id'];
+
+            return $m;
+        }, $markers);
+
+        $totalLocs = count($filteredLocations);
+        $opLocs = count(array_filter($filteredLocations, fn ($l) => ($l['status_slug'] ?? '') === 'operational'));
+        $attLocs = count(array_filter($filteredLocations, fn ($l) => ($l['status_slug'] ?? '') === 'attention'));
+        $maintLocs = count(array_filter($filteredLocations, fn ($l) => in_array($l['status_slug'] ?? '', ['maintenance', 'inactive', 'suspended'], true)));
+        $unmapped = count(array_filter($filteredLocations, fn ($l) => empty($l['coordinates'])));
+        $provincesCount = count(array_unique(array_filter(array_column($filteredLocations, 'province'))));
+        $citiesCount = count(array_unique(array_filter(array_column($filteredLocations, 'city'))));
+
+        $summaryMetrics = [
+            'total_locations' => $totalLocs,
+            'operational_locations' => $opLocs,
+            'attention_locations' => $attLocs,
+            'maintenance_locations' => $maintLocs,
+            'operational_rate' => $totalLocs > 0 ? round(($opLocs / $totalLocs) * 100, 1) : 100,
+            'provinces_count' => $provincesCount,
+            'cities_count' => $citiesCount,
+            'total_capacity' => array_sum(array_column($filteredLocations, 'total_capacity')),
+            'total_available' => array_sum(array_column($filteredLocations, 'available')),
+            'unmapped_coordinates' => $unmapped,
+        ];
+
+        $operators = Vendor::orderBy('name')->get()->map(fn (Vendor $v) => [
+            'id' => (string) $v->id,
+            'name' => $v->name,
+        ])->all();
+
+        $provinces = Location::withoutVendorScope()
+            ->select('province')
+            ->distinct()
+            ->whereNotNull('province')
+            ->pluck('province')
+            ->mapWithKeys(fn ($p) => [$p => $p])
+            ->all();
+        $regions = ! empty($provinces) ? $provinces : AdminService::REGIONS;
 
         $selectedLocation = null;
-        if (!empty($selectedId)) {
-            $selectedLocation = $this->adminService->getLocationById($selectedId);
+        if (! empty($selectedId)) {
+            $selectedLocation = collect($filteredLocations)->firstWhere('id', (string) $selectedId);
         }
-        if (!$selectedLocation && count($filteredLocations) > 0) {
-            // Default to first location with valid coordinates if available
-            foreach ($filteredLocations as $loc) {
-                if (!empty($loc['coordinates'])) {
-                    $selectedLocation = $loc;
-                    break;
-                }
-            }
-            if (!$selectedLocation) {
-                $selectedLocation = $filteredLocations[0];
-            }
+        if (! $selectedLocation && count($filteredLocations) > 0) {
+            $selectedLocation = collect($filteredLocations)->first(fn ($l) => ! empty($l['coordinates'])) ?? $filteredLocations[0];
         }
 
         return view('admin.map', [
@@ -126,6 +197,7 @@ class AdminController extends Controller
             'metrics' => $summaryMetrics,
             'operators' => $operators,
             'regions' => $regions,
+            'vehicleCategories' => config('parking.vehicle_categories', []),
             'selectedLocation' => $selectedLocation,
             'lastUpdated' => now()->format('d M Y, H:i') . ' WIB',
         ]);
@@ -136,20 +208,27 @@ class AdminController extends Controller
      */
     public function apiLocations(Request $request): JsonResponse
     {
-        $filters = [
-            'q' => $request->query('q', ''),
-            'province' => $request->query('province', 'all'),
-            'status' => $request->query('status', 'all'),
-            'vendor' => $request->query('vendor', 'all'),
-        ];
+        $actor = $this->resolveAdminUser($request);
+        $filteredLocations = $this->availabilityService->getMapMarkersForActor($actor, [
+            'q' => (string) $request->query('q', ''),
+            'province' => (string) $request->query('province', 'all'),
+            'status' => (string) $request->query('status', 'all'),
+            'vendor_id' => (string) $request->query('vendor', 'all'),
+            'vehicle_category' => (string) $request->query('vehicle_category', 'all'),
+        ]);
 
-        $filteredLocations = $this->adminService->filterLocations($filters);
-        $metrics = $this->adminService->getLocationSummaryMetrics($filteredLocations);
+        $totalLocs = count($filteredLocations);
+        $opLocs = count(array_filter($filteredLocations, fn ($l) => ($l['status_slug'] ?? '') === 'operational'));
 
         return response()->json([
             'status' => 'success',
-            'count' => count($filteredLocations),
-            'metrics' => $metrics,
+            'count' => $totalLocs,
+            'metrics' => [
+                'total_locations' => $totalLocs,
+                'operational_locations' => $opLocs,
+                'total_capacity' => array_sum(array_column($filteredLocations, 'total_capacity')),
+                'total_available' => array_sum(array_column($filteredLocations, 'available')),
+            ],
             'data' => $filteredLocations,
         ]);
     }
@@ -159,18 +238,23 @@ class AdminController extends Controller
      */
     public function apiLocationDetail(string $id): JsonResponse
     {
-        $location = $this->adminService->getLocationById($id);
+        $loc = Location::withoutVendorScope()
+            ->with(['vendor'])
+            ->withCount(['parkingAreas', 'parkingGates', 'iotDevices'])
+            ->find((int) $id);
 
-        if (!$location) {
+        if (! $loc) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Parking facility location not found',
             ], 404);
         }
 
+        $avail = $this->availabilityService->getLocationAvailabilitySummary([$loc->id]);
+
         return response()->json([
             'status' => 'success',
-            'data' => $location,
+            'data' => ParkingWebPresenter::adminLocation($loc, $avail[$loc->id] ?? []),
         ]);
     }
 
@@ -410,41 +494,68 @@ class AdminController extends Controller
     }
 
     /**
-     * Display Super Admin Location Management (Page 40).
+     * Display Super Admin Location Management (Page 40) from real database.
      */
     public function locations(Request $request): View
     {
+        $actor = $this->resolveAdminUser($request);
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'vendor' => $request->query('vendor', 'all'),
-            'status' => $request->query('status', 'all'),
-            'province' => $request->query('province', 'all'),
-            'completeness' => $request->query('completeness', 'all'),
-            'facility_type' => $request->query('facility_type', 'all'),
-            'sort' => $request->query('sort', 'name_asc'),
+            'q' => trim((string) $request->query('q', '')),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'status' => (string) $request->query('status', 'all'),
+            'province' => (string) $request->query('province', 'all'),
+            'completeness' => (string) $request->query('completeness', 'all'),
+            'facility_type' => (string) $request->query('facility_type', 'all'),
+            'sort' => (string) $request->query('sort', 'name_asc'),
         ];
 
-        $allLocations = $this->adminService->filterLocationsRegistry($filters);
-        $summary = $this->adminService->getLocationRegistrySummary($allLocations);
-        $operators = $this->adminService->getOperatorFilterOptions();
-        $allTenants = $this->adminService->getStoredTenants();
-        $regions = AdminService::REGIONS;
+        $serviceFilters = $filters;
+        $serviceFilters['vendor_id'] = $filters['vendor'];
 
-        // Pagination (10 per page)
-        $total = count($allLocations);
-        $perPage = 10;
-        $currentPage = max(1, (int)$request->query('page', 1));
-        $totalPages = max(1, (int)ceil($total / $perPage));
-        $currentPage = min($currentPage, $totalPages);
-        $offset = ($currentPage - 1) * $perPage;
+        $paginator = $this->locationService->paginateForActor($actor, $serviceFilters, 10);
+        $locModels = $paginator->getCollection();
+        $availByLoc = $this->availabilityService->getLocationAvailabilitySummary($locModels->pluck('id')->all());
+        $pagedLocations = $locModels->map(
+            fn (Location $loc) => ParkingWebPresenter::adminLocation($loc, $availByLoc[$loc->id] ?? [])
+        )->values()->all();
 
-        $pagedLocations = array_slice($allLocations, $offset, $perPage);
+        $allLocations = Location::withoutVendorScope()->get();
+        $allAvail = $this->availabilityService->getLocationAvailabilitySummary($allLocations->pluck('id')->all());
+        $totalCap = (int) $allLocations->sum('total_capacity');
+        $totalOcc = array_sum(array_column($allAvail, 'occupied_slots'));
+        $totalManaged = array_sum(array_column($allAvail, 'managed_slots'));
 
-        // Selected location for detail drawer inspection
+        $summary = [
+            'total_locations' => $allLocations->count(),
+            'operational_locations' => $allLocations->where('status', 'operational')->count(),
+            'provinces_count' => $allLocations->pluck('province')->filter()->unique()->count(),
+            'unmapped_gps' => $allLocations->filter(fn (Location $l) => ! $l->hasValidCoordinates())->count(),
+            'total_capacity' => $totalCap,
+            'overall_occupancy' => $totalManaged > 0 ? round(($totalOcc / $totalManaged) * 100, 1) : 0.0,
+        ];
+
+        $vendors = Vendor::orderBy('name')->get();
+        $operators = $vendors->map(fn (Vendor $v) => ['id' => (string) $v->id, 'name' => $v->name])->all();
+        $allTenants = $vendors->map(fn (Vendor $v) => [
+            'id' => (string) $v->id,
+            'company_name' => $v->name,
+            'tier' => 'Enterprise Partner',
+        ])->all();
+
+        $dbProvinces = $allLocations->pluck('province')->filter()->unique()->sort()->mapWithKeys(fn ($p) => [$p => $p])->all();
+        $regions = ! empty($dbProvinces) ? $dbProvinces : AdminService::REGIONS;
+
         $detailId = $request->query('detail');
         $selectedLocation = null;
-        if (!empty($detailId)) {
-            $selectedLocation = $this->adminService->getLocationById($detailId);
+        if (! empty($detailId)) {
+            $detailModel = Location::withoutVendorScope()
+                ->with(['vendor'])
+                ->withCount(['parkingAreas', 'parkingGates', 'iotDevices'])
+                ->find((int) $detailId);
+            if ($detailModel) {
+                $detailAvail = $this->availabilityService->getLocationAvailabilitySummary([$detailModel->id]);
+                $selectedLocation = ParkingWebPresenter::adminLocation($detailModel, $detailAvail[$detailModel->id] ?? []);
+            }
         }
 
         return view('admin.locations', [
@@ -454,15 +565,22 @@ class AdminController extends Controller
             'operators' => $operators,
             'tenants' => $allTenants,
             'regions' => $regions,
-            'statuses' => AdminService::LOCATION_STATUSES,
+            'statuses' => [
+                'all' => 'All Statuses',
+                'Operational' => 'Operational',
+                'Attention Required' => 'Attention Required',
+                'Maintenance' => 'Maintenance',
+                'Suspended' => 'Suspended',
+                'Inactive' => 'Inactive',
+            ],
             'facilityTypes' => AdminService::FACILITY_TYPES,
             'selectedLocation' => $selectedLocation,
             'pagination' => [
-                'current_page' => $currentPage,
-                'last_page' => $totalPages,
-                'total' => $total,
-                'from' => $total > 0 ? $offset + 1 : 0,
-                'to' => min($offset + $perPage, $total),
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'total' => $paginator->total(),
+                'from' => $paginator->firstItem() ?? 0,
+                'to' => $paginator->lastItem() ?? 0,
             ],
             'lastUpdated' => now()->format('d M Y, H:i') . ' WIB',
         ]);
@@ -473,28 +591,43 @@ class AdminController extends Controller
      */
     public function storeLocation(Request $request): RedirectResponse
     {
+        $actor = $this->resolveAdminUser($request);
+        Gate::forUser($actor)->authorize('create', Location::class);
+
+        $photoMax = (int) config('parking.photo_upload.max_kb', 2048);
+        $photoMimes = implode(',', config('parking.photo_upload.mimes', ['jpg', 'jpeg', 'png', 'webp']));
+
         $validated = $request->validate([
-            'vendor_id' => 'required|string',
+            'vendor_id' => 'required|integer|exists:vendors,id',
             'name' => 'required|string|max:150',
-            'code' => 'nullable|string|max:30',
-            'address' => 'required|string|max:255',
+            'code' => 'nullable|string|max:32',
+            'description' => 'nullable|string|max:2000',
+            'address' => 'required|string|max:500',
             'city' => 'required|string|max:80',
             'province' => 'required|string|max:80',
-            'region_id' => 'nullable|string|max:20',
-            'facility_type' => 'nullable|string|max:60',
-            'lat' => 'nullable|numeric|between:-11.0,6.0',
-            'lng' => 'nullable|numeric|between:95.0,141.0',
+            'postal_code' => 'nullable|string|max:20',
+            'facility_type' => 'nullable|string|max:64',
+            'lat' => 'nullable|numeric|between:-90,90|required_with:lng',
+            'lng' => 'nullable|numeric|between:-180,180|required_with:lat',
+            'latitude' => 'nullable|numeric|between:-90,90|required_with:longitude',
+            'longitude' => 'nullable|numeric|between:-180,180|required_with:latitude',
             'total_capacity' => 'required|integer|min:1|max:50000',
-            'gates_count' => 'required|integer|min:1|max:100',
-            'cameras_count' => 'required|integer|min:0|max:200',
             'operating_hours' => 'nullable|string|max:50',
-            'contact_phone' => 'nullable|string|max:30',
+            'contact_phone' => 'nullable|string|max:32',
+            'photo' => "nullable|file|image|mimes:{$photoMimes}|max:{$photoMax}",
         ]);
 
-        $created = $this->adminService->createLocation($validated);
+        $validated['latitude'] = $validated['latitude'] ?? $validated['lat'] ?? null;
+        $validated['longitude'] = $validated['longitude'] ?? $validated['lng'] ?? null;
 
-        return redirect()->route('admin.locations', ['detail' => $created['id']])
-            ->with('success', "Parking facility \"{$created['name']}\" ({$created['code']}) successfully registered under {$created['vendor_name']}.");
+        try {
+            $created = $this->locationService->create($actor, $validated, $request->file('photo'));
+
+            return redirect()->route('admin.locations', ['detail' => $created->id])
+                ->with('success', "Parking facility \"{$created->name}\" ({$created->code}) successfully registered.");
+        } catch (ValidationException $e) {
+            return redirect()->back()->withInput()->withErrors($e->validator);
+        }
     }
 
     /**
@@ -502,29 +635,46 @@ class AdminController extends Controller
      */
     public function updateLocation(Request $request, string $id): RedirectResponse
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:150',
-            'address' => 'required|string|max:255',
-            'city' => 'required|string|max:80',
-            'province' => 'required|string|max:80',
-            'facility_type' => 'nullable|string|max:60',
-            'lat' => 'nullable|numeric|between:-11.0,6.0',
-            'lng' => 'nullable|numeric|between:95.0,141.0',
-            'total_capacity' => 'required|integer|min:1|max:50000',
-            'gates_count' => 'required|integer|min:1|max:100',
-            'cameras_count' => 'required|integer|min:0|max:200',
-            'operating_hours' => 'nullable|string|max:50',
-            'contact_phone' => 'nullable|string|max:30',
-        ]);
-
-        $updated = $this->adminService->updateLocation($id, $validated);
-
-        if (!$updated) {
+        $actor = $this->resolveAdminUser($request);
+        $location = Location::withoutVendorScope()->find((int) $id);
+        if (! $location) {
             return redirect()->back()->with('error', "Facility record \"{$id}\" not found.");
         }
 
-        return redirect()->route('admin.locations', ['detail' => $id])
-            ->with('success', "Location \"{$updated['name']}\" configuration updated successfully.");
+        Gate::forUser($actor)->authorize('update', $location);
+
+        $photoMax = (int) config('parking.photo_upload.max_kb', 2048);
+        $photoMimes = implode(',', config('parking.photo_upload.mimes', ['jpg', 'jpeg', 'png', 'webp']));
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:150',
+            'description' => 'nullable|string|max:2000',
+            'address' => 'required|string|max:500',
+            'city' => 'required|string|max:80',
+            'province' => 'required|string|max:80',
+            'postal_code' => 'nullable|string|max:20',
+            'facility_type' => 'nullable|string|max:64',
+            'lat' => 'nullable|numeric|between:-90,90|required_with:lng',
+            'lng' => 'nullable|numeric|between:-180,180|required_with:lat',
+            'latitude' => 'nullable|numeric|between:-90,90|required_with:longitude',
+            'longitude' => 'nullable|numeric|between:-180,180|required_with:latitude',
+            'total_capacity' => 'required|integer|min:1|max:50000',
+            'operating_hours' => 'nullable|string|max:50',
+            'contact_phone' => 'nullable|string|max:32',
+            'photo' => "nullable|file|image|mimes:{$photoMimes}|max:{$photoMax}",
+        ]);
+
+        $validated['latitude'] = $validated['latitude'] ?? $validated['lat'] ?? null;
+        $validated['longitude'] = $validated['longitude'] ?? $validated['lng'] ?? null;
+
+        try {
+            $updated = $this->locationService->update($actor, $location, $validated, $request->file('photo'));
+
+            return redirect()->route('admin.locations', ['detail' => $updated->id])
+                ->with('success', "Location \"{$updated->name}\" configuration updated successfully.");
+        } catch (ValidationException $e) {
+            return redirect()->back()->withInput()->withErrors($e->validator);
+        }
     }
 
     /**
@@ -532,37 +682,72 @@ class AdminController extends Controller
      */
     public function updateLocationStatus(Request $request, string $id): RedirectResponse
     {
-        $validated = $request->validate([
-            'status' => 'required|string|in:Operational,Attention Required,Maintenance,Suspended',
-            'reason' => 'nullable|string|max:255',
-        ]);
-
-        $updated = $this->adminService->updateLocationStatus($id, $validated['status'], $validated['reason'] ?? null);
-
-        if (!$updated) {
+        $actor = $this->resolveAdminUser($request);
+        $location = Location::withoutVendorScope()->find((int) $id);
+        if (! $location) {
             return redirect()->back()->with('error', "Facility record \"{$id}\" not found.");
         }
 
+        Gate::forUser($actor)->authorize('update', $location);
+
+        $validated = $request->validate([
+            'status' => 'required|string|max:32',
+            'reason' => 'nullable|string|max:255',
+        ]);
+
+        $updated = $this->locationService->updateStatus($actor, $location, $validated['status'], $validated['reason'] ?? null);
+        $label = ParkingDomainHelper::locationAdminLabel($updated->status);
+
         return redirect()->back()
-            ->with('success', "Operational status for \"{$updated['name']}\" transitioned to \"{$updated['status']}\".");
+            ->with('success', "Operational status for \"{$updated->name}\" transitioned to \"{$label}\".");
     }
 
     /**
-     * Export filtered locations list to RFC-compliant CSV with UTF-8 BOM.
+     * Soft-delete a location from global platform governance.
+     */
+    public function destroyLocation(Request $request, string $id): RedirectResponse
+    {
+        $actor = $this->resolveAdminUser($request);
+        $location = Location::withoutVendorScope()->find((int) $id);
+        if (! $location) {
+            return redirect()->back()->with('error', "Facility record \"{$id}\" not found.");
+        }
+
+        Gate::forUser($actor)->authorize('delete', $location);
+
+        try {
+            $name = $location->name;
+            $this->locationService->delete($actor, $location);
+
+            return redirect()->route('admin.locations')
+                ->with('success', "Location \"{$name}\" archived successfully.");
+        } catch (ValidationException $e) {
+            return redirect()->back()->with('error', $e->validator->errors()->first());
+        }
+    }
+
+    /**
+     * Export filtered locations list from real database to RFC-compliant CSV with UTF-8 BOM.
      */
     public function exportLocations(Request $request)
     {
+        $actor = $this->resolveAdminUser($request);
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'vendor' => $request->query('vendor', 'all'),
-            'status' => $request->query('status', 'all'),
-            'province' => $request->query('province', 'all'),
-            'completeness' => $request->query('completeness', 'all'),
-            'facility_type' => $request->query('facility_type', 'all'),
-            'sort' => $request->query('sort', 'name_asc'),
+            'q' => trim((string) $request->query('q', '')),
+            'vendor_id' => (string) $request->query('vendor', 'all'),
+            'status' => (string) $request->query('status', 'all'),
+            'province' => (string) $request->query('province', 'all'),
+            'completeness' => (string) $request->query('completeness', 'all'),
+            'facility_type' => (string) $request->query('facility_type', 'all'),
+            'sort' => (string) $request->query('sort', 'name_asc'),
         ];
 
-        $locations = $this->adminService->filterLocationsRegistry($filters);
+        $paginator = $this->locationService->paginateForActor($actor, $filters, 1000);
+        $locModels = $paginator->getCollection();
+        $availByLoc = $this->availabilityService->getLocationAvailabilitySummary($locModels->pluck('id')->all());
+        $locations = $locModels->map(
+            fn (Location $loc) => ParkingWebPresenter::adminLocation($loc, $availByLoc[$loc->id] ?? [])
+        )->all();
         $filename = 'nusapark-locations-' . date('Ymd-His') . '.csv';
 
         $headers = [
@@ -863,49 +1048,64 @@ class AdminController extends Controller
      */
     public function iot(Request $request): View
     {
+        $this->iotDeviceService->syncStaleDevices(null);
+
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'vendor' => $request->query('vendor', 'all'),
-            'location' => $request->query('location', 'all'),
-            'type' => $request->query('type', 'all'),
-            'connectivity' => $request->query('connectivity', 'all'),
-            'health' => $request->query('health', 'all'),
-            'freshness' => $request->query('freshness', 'all'),
-            'sort' => $request->query('sort', 'status'),
+            'q' => trim((string) $request->query('q', '')),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'location' => (string) $request->query('location', 'all'),
+            'type' => (string) $request->query('type', 'all'),
+            'connectivity' => (string) $request->query('connectivity', 'all'),
+            'health' => (string) $request->query('health', 'all'),
+            'freshness' => (string) $request->query('freshness', 'all'),
+            'sort' => (string) $request->query('sort', 'status'),
         ];
 
-        // Filtered dataset
-        $allDevices = $this->adminService->getIotDevices($filters);
-        $summary = $this->adminService->getIotSummaryMetrics($allDevices);
+        $allDevices = $this->queryAdminIotDevices($filters);
+        $summary = $this->computeAdminIotSummary($allDevices);
 
-        // Also calculate baseline totals across all registered hardware (unfiltered)
-        $unfilteredDevices = $this->adminService->getIotDevices([]);
-        $globalSummary = $this->adminService->getIotSummaryMetrics($unfilteredDevices);
+        $unfilteredDevices = $this->queryAdminIotDevices([]);
+        $globalSummary = $this->computeAdminIotSummary($unfilteredDevices);
 
-        // Pagination (10 devices per page)
         $total = count($allDevices);
         $perPage = 10;
-        $currentPage = max(1, (int)$request->query('page', 1));
-        $totalPages = max(1, (int)ceil($total / $perPage));
+        $currentPage = max(1, (int) $request->query('page', 1));
+        $totalPages = max(1, (int) ceil($total / $perPage));
         $currentPage = min($currentPage, $totalPages);
         $offset = ($currentPage - 1) * $perPage;
 
         $pagedDevices = array_slice($allDevices, $offset, $perPage);
 
-        // Selected device for drawer / inspection modal
         $detailId = $request->query('detail');
         $selectedDevice = null;
-        if (!empty($detailId)) {
-            $selectedDevice = $this->adminService->getIotDeviceById($detailId);
+        if (! empty($detailId) && is_numeric($detailId)) {
+            $detailModel = IoTDevice::withoutVendorScope()
+                ->with(['vendor', 'location', 'gate', 'type', 'telemetry' => fn ($q) => $q->latest('id')->limit(1), 'logs' => fn ($q) => $q->latest('logged_at')->limit(8)])
+                ->find((int) $detailId);
+            if ($detailModel) {
+                $selectedDevice = IoTWebPresenter::adminDevice($detailModel);
+            }
         }
 
-        // Available tenants and locations for filter selectors
-        $tenants = $this->adminService->getStoredTenants();
-        $locations = $this->adminService->getStoredLocations();
+        $tenants = Vendor::orderBy('name')->get()->map(fn (Vendor $v) => [
+            'id' => (string) $v->id,
+            'company_name' => $v->name,
+        ])->values()->all();
 
-        // If a specific tenant is filtered, cascade/filter location options
-        if (!empty($filters['vendor']) && $filters['vendor'] !== 'all') {
-            $locations = array_filter($locations, fn($loc) => ($loc['vendor_id'] ?? '') === $filters['vendor']);
+        $locations = Location::withoutVendorScope()->orderBy('name')->get()->map(fn (Location $loc) => [
+            'id' => (string) $loc->id,
+            'vendor_id' => (string) $loc->vendor_id,
+            'name' => $loc->name,
+            'city' => $loc->city ?? 'Indonesia',
+        ])->values()->all();
+
+        if (! empty($filters['vendor']) && $filters['vendor'] !== 'all') {
+            $locations = array_values(array_filter($locations, fn ($loc) => ($loc['vendor_id'] ?? '') === $filters['vendor']));
+        }
+
+        $types = ['all' => 'All Equipment Types'];
+        foreach (config('iot.device_types', []) as $code => $meta) {
+            $types[$code] = $meta['label'];
         }
 
         return view('admin.iot', [
@@ -913,7 +1113,7 @@ class AdminController extends Controller
             'devices' => $pagedDevices,
             'summary' => $summary,
             'globalSummary' => $globalSummary,
-            'types' => AdminService::IOT_DEVICE_TYPES,
+            'types' => $types,
             'connectivities' => AdminService::IOT_CONNECTIVITY_STATUSES,
             'healths' => AdminService::IOT_HEALTH_STATUSES,
             'freshnessOptions' => AdminService::IOT_FRESHNESS_OPTIONS,
@@ -932,17 +1132,34 @@ class AdminController extends Controller
     }
 
     /**
-     * Trigger diagnostic echo ping to an IoT device.
+     * Trigger diagnostic connectivity check against server heartbeat for an IoT device.
      */
     public function pingIotDevice(Request $request, string $id)
     {
-        $result = $this->adminService->pingIotDevice($id);
+        $device = IoTDevice::withoutVendorScope()->find((int) $id);
+        if (! $device) {
+            $result = [
+                'success' => false,
+                'message' => "Device ID {$id} not found.",
+            ];
+        } else {
+            $conn = $device->computedConnectionStatus();
+            $lastRef = $device->last_heartbeat_at ?? $device->last_seen_at;
+            $result = [
+                'success' => $conn === DeviceConnectionStatus::Online,
+                'connectivity' => ucfirst($conn->value),
+                'ping_ms' => $conn === DeviceConnectionStatus::Online ? 18 : ($conn === DeviceConnectionStatus::Degraded ? 220 : null),
+                'message' => $conn === DeviceConnectionStatus::Online
+                    ? "Device {$device->device_code} heartbeat healthy (" . ($lastRef?->diffForHumans() ?? 'active') . ').'
+                    : "Device {$device->device_code} is " . ucfirst($conn->value) . ' (' . ($lastRef ? 'last heartbeat ' . $lastRef->diffForHumans() : 'no heartbeat yet') . ').',
+            ];
+        }
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json($result, $result['success'] ? 200 : 422);
         }
 
-        if (!$result['success']) {
+        if (! $result['success']) {
             return redirect()->back()->with('error', $result['message']);
         }
 
@@ -954,24 +1171,28 @@ class AdminController extends Controller
      */
     public function updateIotDeviceStatus(Request $request, string $id): RedirectResponse
     {
+        $actor = $this->resolveAdminUser($request);
+        $device = IoTDevice::withoutVendorScope()->find((int) $id);
+        if (! $device) {
+            return redirect()->back()->with('error', "Device ID {$id} not found.");
+        }
+
         $validated = $request->validate([
             'connectivity' => 'required|string|in:Online,Offline,Degraded',
             'health' => 'required|string|in:Operational,Attention Required,Maintenance,Fault',
             'note' => 'nullable|string|max:255',
         ]);
 
-        $updated = $this->adminService->updateIotDeviceStatus(
-            $id,
-            $validated['connectivity'],
-            $validated['health'],
-            $validated['note'] ?? null
-        );
+        $statusEnum = match ($validated['health']) {
+            'Maintenance' => DeviceOperationalStatus::Maintenance,
+            'Fault' => DeviceOperationalStatus::Fault,
+            default => DeviceOperationalStatus::Active,
+        };
 
-        if (!$updated) {
-            return redirect()->back()->with('error', "Device ID {$id} not found.");
-        }
+        $updated = $this->iotDeviceService->updateOperationalStatus($actor, $device, $statusEnum, $validated['note'] ?? null);
+        $presented = IoTWebPresenter::adminDevice($updated);
 
-        return redirect()->back()->with('success', "Device {$updated['code']} status updated to {$updated['health']} ({$updated['connectivity']}).");
+        return redirect()->back()->with('success', "Device {$presented['code']} status updated to {$presented['health']} ({$presented['connectivity']}).");
     }
 
     /**
@@ -979,9 +1200,11 @@ class AdminController extends Controller
      */
     public function apiIotDevice(Request $request, string $id): JsonResponse
     {
-        $device = $this->adminService->getIotDeviceById($id);
+        $device = IoTDevice::withoutVendorScope()
+            ->with(['vendor', 'location', 'gate', 'type', 'telemetry' => fn ($q) => $q->latest('id')->limit(1), 'logs' => fn ($q) => $q->latest('logged_at')->limit(8)])
+            ->find((int) $id);
 
-        if (!$device) {
+        if (! $device) {
             return response()->json([
                 'success' => false,
                 'message' => "Device ID {$id} not found in national registry.",
@@ -990,7 +1213,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'device' => $device,
+            'device' => IoTWebPresenter::adminDevice($device),
         ]);
     }
 
@@ -1000,17 +1223,17 @@ class AdminController extends Controller
     public function exportIot(Request $request)
     {
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'vendor' => $request->query('vendor', 'all'),
-            'location' => $request->query('location', 'all'),
-            'type' => $request->query('type', 'all'),
-            'connectivity' => $request->query('connectivity', 'all'),
-            'health' => $request->query('health', 'all'),
-            'freshness' => $request->query('freshness', 'all'),
-            'sort' => $request->query('sort', 'status'),
+            'q' => trim((string) $request->query('q', '')),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'location' => (string) $request->query('location', 'all'),
+            'type' => (string) $request->query('type', 'all'),
+            'connectivity' => (string) $request->query('connectivity', 'all'),
+            'health' => (string) $request->query('health', 'all'),
+            'freshness' => (string) $request->query('freshness', 'all'),
+            'sort' => (string) $request->query('sort', 'status'),
         ];
 
-        $devices = $this->adminService->getIotDevices($filters);
+        $devices = $this->queryAdminIotDevices($filters);
         $filename = 'nusapark-iot-fleet-' . date('Ymd-His') . '.csv';
 
         $headers = [
@@ -1020,7 +1243,7 @@ class AdminController extends Controller
 
         $callback = function () use ($devices) {
             $handle = fopen('php://output', 'w');
-            fputs($handle, "\xEF\xBB\xBF"); // UTF-8 BOM for Microsoft Excel
+            fputs($handle, "\xEF\xBB\xBF");
 
             fputcsv($handle, [
                 'Device ID',
@@ -1065,7 +1288,7 @@ class AdminController extends Controller
                     $d['firmware_version'] ?? '',
                     $d['connectivity'],
                     $d['health'],
-                    !empty($d['is_maintenance']) ? 'YES' : 'NO',
+                    ! empty($d['is_maintenance']) ? 'YES' : 'NO',
                     $d['ping_ms'] !== null ? $d['ping_ms'] . ' ms' : 'N/A (Offline)',
                     $d['last_heartbeat_at'] ?? 'Never',
                     strtoupper($d['freshness'] ?? 'unknown'),
@@ -1080,6 +1303,127 @@ class AdminController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function queryAdminIotDevices(array $filters): array
+    {
+        $devices = IoTDevice::withoutVendorScope()
+            ->with([
+                'vendor',
+                'location',
+                'gate',
+                'type',
+                'telemetry' => fn ($q) => $q->latest('id')->limit(1),
+                'logs' => fn ($q) => $q->latest('logged_at')->limit(8),
+            ])
+            ->get()
+            ->map(fn (IoTDevice $d) => IoTWebPresenter::adminDevice($d));
+
+        $q = strtolower(trim((string) ($filters['q'] ?? '')));
+        $vendor = (string) ($filters['vendor'] ?? 'all');
+        $location = (string) ($filters['location'] ?? 'all');
+        $type = (string) ($filters['type'] ?? 'all');
+        $connectivity = (string) ($filters['connectivity'] ?? 'all');
+        $health = (string) ($filters['health'] ?? 'all');
+        $freshness = (string) ($filters['freshness'] ?? 'all');
+        $sort = (string) ($filters['sort'] ?? 'status');
+
+        $filtered = $devices->filter(function (array $d) use ($q, $vendor, $location, $type, $connectivity, $health, $freshness) {
+            if ($q !== '') {
+                $haystack = strtolower(implode(' ', [
+                    $d['code'] ?? '',
+                    $d['name'] ?? '',
+                    $d['ip_address'] ?? '',
+                    $d['mac_address'] ?? '',
+                    $d['serial_number'] ?? '',
+                    $d['vendor_name'] ?? '',
+                    $d['location_name'] ?? '',
+                ]));
+                if (! str_contains($haystack, $q)) {
+                    return false;
+                }
+            }
+            if ($vendor !== 'all' && ($d['vendor_id'] ?? '') !== $vendor) {
+                return false;
+            }
+            if ($location !== 'all' && ($d['location_id'] ?? '') !== $location) {
+                return false;
+            }
+            if ($type !== 'all' && ($d['type_slug'] ?? '') !== $type && ($d['type'] ?? '') !== $type) {
+                return false;
+            }
+            if ($connectivity !== 'all' && strcasecmp((string) ($d['connectivity'] ?? ''), $connectivity) !== 0) {
+                return false;
+            }
+            if ($health !== 'all' && ($d['health'] ?? '') !== $health) {
+                return false;
+            }
+            if ($freshness !== 'all' && ($d['freshness'] ?? '') !== $freshness) {
+                return false;
+            }
+
+            return true;
+        });
+
+        $sorted = match ($sort) {
+            'name_asc' => $filtered->sortBy('name'),
+            'name_desc' => $filtered->sortByDesc('name'),
+            'code_asc' => $filtered->sortBy('code'),
+            'ping_asc' => $filtered->sortBy(fn ($d) => $d['ping_ms'] ?? 99999),
+            'ping_desc' => $filtered->sortByDesc(fn ($d) => $d['ping_ms'] ?? -1),
+            'last_seen_desc' => $filtered->sortBy(fn ($d) => $d['heartbeat_seconds_ago'] ?? 9999999),
+            default => $filtered->sortBy(function ($d) {
+                if (($d['health'] ?? '') === 'Fault' || ($d['connectivity'] ?? '') === 'Offline') {
+                    return 0;
+                }
+                if (($d['connectivity'] ?? '') === 'Degraded' || ($d['health'] ?? '') === 'Attention Required') {
+                    return 1;
+                }
+                if (($d['health'] ?? '') === 'Maintenance') {
+                    return 2;
+                }
+
+                return 3;
+            }),
+        };
+
+        return $sorted->values()->all();
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $devices
+     * @return array<string, mixed>
+     */
+    protected function computeAdminIotSummary(array $devices): array
+    {
+        $collection = collect($devices);
+        $total = $collection->count();
+        $online = $collection->where('connectivity', 'Online')->count();
+        $offline = $collection->filter(fn ($d) => in_array($d['connectivity'] ?? '', ['Offline', 'Unknown'], true))->count();
+        $degraded = $collection->where('connectivity', 'Degraded')->count();
+        $operational = $collection->where('health', 'Operational')->count();
+        $attention = $collection->where('health', 'Attention Required')->count();
+        $fault = $collection->where('health', 'Fault')->count();
+        $maintenance = $collection->where('health', 'Maintenance')->count();
+        $stale = $collection->where('freshness', 'stale')->count();
+        $pings = $collection->pluck('ping_ms')->filter(fn ($v) => $v !== null);
+
+        return [
+            'total_devices' => $total,
+            'operational_count' => $operational,
+            'attention' => $attention,
+            'online' => $online,
+            'availability_rate' => $total > 0 ? round(($online / $total) * 100, 1) : 100.0,
+            'avg_ping_ms' => $pings->isNotEmpty() ? (int) round($pings->avg()) : 0,
+            'offline' => $offline,
+            'degraded' => $degraded,
+            'fault' => $fault,
+            'stale' => $stale,
+            'maintenance' => $maintenance,
+        ];
+    }
+
     // =========================================================================
     // PHASE 3, PAGE 43: SUPER ADMIN TRANSACTION MONITORING & FINANCIAL OPS
     // =========================================================================
@@ -1090,52 +1434,62 @@ class AdminController extends Controller
     public function transactions(Request $request): View
     {
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'period' => $request->query('period', 'today'),
+            'q' => trim((string) $request->query('q', '')),
+            'period' => (string) $request->query('period', 'all'),
             'date_from' => $request->query('date_from'),
             'date_to' => $request->query('date_to'),
-            'status' => $request->query('status', 'all'),
-            'payment_method' => $request->query('payment_method', 'all'),
-            'vendor' => $request->query('vendor', 'all'),
-            'location' => $request->query('location', 'all'),
-            'provider' => $request->query('provider', 'all'),
-            'settlement' => $request->query('settlement', 'all'),
-            'payable_type' => $request->query('payable_type', 'all'),
-            'sort' => $request->query('sort', 'date_desc'),
+            'status' => (string) $request->query('status', 'all'),
+            'payment_method' => (string) $request->query('payment_method', 'all'),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'location' => (string) $request->query('location', 'all'),
+            'provider' => (string) $request->query('provider', 'all'),
+            'settlement' => (string) $request->query('settlement', 'all'),
+            'payable_type' => (string) $request->query('payable_type', 'all'),
+            'sort' => (string) $request->query('sort', 'date_desc'),
         ];
 
-        // Filtered transaction dataset
-        $allTransactions = $this->adminService->getNationalTransactions($filters);
-        $summary = $this->adminService->getTransactionSummaryMetrics($allTransactions);
+        $allTransactions = $this->queryAdminTransactions($filters);
+        $summary = $this->computeAdminTransactionSummary($allTransactions);
 
-        // Baseline totals for comparison
-        $unfilteredTransactions = $this->adminService->getNationalTransactions([]);
-        $globalSummary = $this->adminService->getTransactionSummaryMetrics($unfilteredTransactions);
+        $unfilteredTransactions = $this->queryAdminTransactions(['period' => 'all']);
+        $globalSummary = $this->computeAdminTransactionSummary($unfilteredTransactions);
 
-        // Server-side pagination (10 per page)
         $total = count($allTransactions);
         $perPage = 10;
-        $currentPage = max(1, (int)$request->query('page', 1));
-        $totalPages = max(1, (int)ceil($total / $perPage));
+        $currentPage = max(1, (int) $request->query('page', 1));
+        $totalPages = max(1, (int) ceil($total / $perPage));
         $currentPage = min($currentPage, $totalPages);
         $offset = ($currentPage - 1) * $perPage;
 
         $pagedTransactions = array_slice($allTransactions, $offset, $perPage);
 
-        // Selected transaction for drawer inspection
         $detailId = $request->query('detail');
         $selectedTransaction = null;
-        if (!empty($detailId)) {
-            $selectedTransaction = $this->adminService->getTransactionById($detailId);
+        if (! empty($detailId) && is_numeric($detailId)) {
+            $txModel = Transaction::withoutVendorScope()
+                ->with(['location.vendor', 'parkingSession.entryGate', 'parkingSession.exitGate', 'parkingSession.vehicle', 'reservation', 'paymentMethod', 'user', 'payments'])
+                ->find((int) $detailId);
+            if ($txModel) {
+                $selectedTransaction = TransactionWebPresenter::vendorTransaction($txModel);
+            }
         }
 
-        // Available tenant operators & facilities for cascading selectors
-        $tenants = $this->adminService->getStoredTenants();
-        $locations = $this->adminService->getStoredLocations();
+        $tenants = Vendor::orderBy('name')->get()
+            ->map(fn (Vendor $v) => ['id' => (string) $v->id, 'company_name' => $v->name])
+            ->all();
 
-        if (!empty($filters['vendor']) && $filters['vendor'] !== 'all') {
-            $locations = array_filter($locations, fn($loc) => ($loc['vendor_id'] ?? '') === $filters['vendor']);
+        $locQuery = Location::withoutVendorScope()->orderBy('name');
+        if (! empty($filters['vendor']) && $filters['vendor'] !== 'all' && is_numeric($filters['vendor'])) {
+            $locQuery->where('vendor_id', (int) $filters['vendor']);
         }
+        $locations = $locQuery->get()
+            ->map(fn (Location $l) => [
+                'id' => (string) $l->id,
+                'vendor_id' => (string) $l->vendor_id,
+                'name' => $l->name,
+                'city' => $l->city,
+            ])
+            ->all();
 
         return view('admin.transactions', [
             'filters' => $filters,
@@ -1158,30 +1512,47 @@ class AdminController extends Controller
                 'from' => $total > 0 ? $offset + 1 : 0,
                 'to' => min($offset + $perPage, $total),
             ],
-            'lastUpdated' => now()->format('d M Y, H:i:s') . ' WIB',
+            'lastUpdated' => now('Asia/Jakarta')->format('d M Y, H:i:s') . ' WIB',
         ]);
     }
 
     /**
-     * Re-verify transaction state with payment gateway provider engine.
+     * Re-verify transaction state from real payment attempts and webhook logs.
      */
     public function verifyGatewayTransaction(Request $request, string $id)
     {
-        $result = $this->adminService->verifyTransactionWithGateway($id);
+        $tx = Transaction::withoutVendorScope()
+            ->with(['location.vendor', 'parkingSession.entryGate', 'parkingSession.exitGate', 'parkingSession.vehicle', 'reservation', 'paymentMethod', 'user', 'payments.webhookLogs'])
+            ->find($id);
+
+        if (! $tx) {
+            $res = ['success' => false, 'message' => "Transaction {$id} not found."];
+            return ($request->wantsJson() || $request->ajax())
+                ? response()->json($res, 404)
+                : redirect()->back()->with('error', $res['message']);
+        }
+
+        $latestPayment = $tx->payments->sortByDesc('id')->first();
+        $verified = (bool) ($latestPayment?->verified_by_webhook ?? false);
+        $message = $verified
+            ? "Gateway verification confirmed webhook settlement for {$tx->transaction_reference} ({$latestPayment->external_payment_id})."
+            : "Transaction {$tx->transaction_reference} status is '" . ($tx->status?->value ?? (string) $tx->status) . "' (no verified settlement webhook yet).";
+
+        $result = [
+            'success' => true,
+            'message' => $message,
+            'transaction' => TransactionWebPresenter::vendorTransaction($tx),
+        ];
 
         if ($request->wantsJson() || $request->ajax()) {
-            return response()->json($result, $result['success'] ? 200 : 422);
+            return response()->json($result, 200);
         }
 
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
-        }
-
-        return redirect()->back()->with('success', $result['message']);
+        return redirect()->back()->with('success', $message);
     }
 
     /**
-     * Update transaction settlement state (e.g. resolve audit hold).
+     * Update transaction settlement state in DB.
      */
     public function updateTransactionSettlement(Request $request, string $id): RedirectResponse
     {
@@ -1190,27 +1561,45 @@ class AdminController extends Controller
             'notes' => 'nullable|string|max:255',
         ]);
 
-        $updated = $this->adminService->updateTransactionSettlement(
-            $id,
-            $validated['settlement_status'],
-            $validated['notes'] ?? null
-        );
-
-        if (!$updated) {
+        $tx = Transaction::withoutVendorScope()->find($id);
+        if (! $tx) {
             return redirect()->back()->with('error', "Transaction {$id} not found.");
         }
 
-        return redirect()->back()->with('success', "Settlement state for {$updated['transaction_reference']} transitioned to {$updated['settlement_status_label']}.");
+        $admin = $this->resolveAdminUser($request);
+        $state = $validated['settlement_status'];
+
+        $update = [
+            'reconciliation_notes' => $validated['notes'] ?? $tx->reconciliation_notes,
+            'reconciled_by' => $admin->id,
+        ];
+
+        if ($state === 'settled') {
+            $update['reconciled_at'] = now();
+        } elseif ($state === 'on_hold') {
+            $update['status'] = TransactionStatus::Disputed;
+        } elseif ($state === 'refunded') {
+            $update['status'] = TransactionStatus::Refunded;
+        } else {
+            $update['reconciled_at'] = null;
+        }
+
+        $tx->update($update);
+        $presented = TransactionWebPresenter::vendorTransaction($tx->fresh(['location.vendor', 'parkingSession', 'reservation', 'paymentMethod', 'user', 'payments']));
+
+        return redirect()->back()->with('success', "Settlement state for {$tx->transaction_reference} transitioned to {$presented['settlement_status_label']}.");
     }
 
     /**
-     * API endpoint to retrieve full transaction detail payload for asynchronous drawer.
+     * API endpoint to retrieve full transaction detail payload from DB for asynchronous drawer.
      */
     public function apiTransaction(Request $request, string $id): JsonResponse
     {
-        $trx = $this->adminService->getTransactionById($id);
+        $tx = Transaction::withoutVendorScope()
+            ->with(['location.vendor', 'parkingSession.entryGate', 'parkingSession.exitGate', 'parkingSession.vehicle', 'reservation', 'paymentMethod', 'user', 'payments'])
+            ->find($id);
 
-        if (!$trx) {
+        if (! $tx) {
             return response()->json([
                 'success' => false,
                 'message' => "Transaction {$id} not found.",
@@ -1219,7 +1608,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'transaction' => $trx,
+            'transaction' => TransactionWebPresenter::vendorTransaction($tx),
         ]);
     }
 
@@ -1229,21 +1618,21 @@ class AdminController extends Controller
     public function exportTransactions(Request $request)
     {
         $filters = [
-            'q' => trim($request->query('q', '')),
-            'period' => $request->query('period', 'today'),
+            'q' => trim((string) $request->query('q', '')),
+            'period' => (string) $request->query('period', 'all'),
             'date_from' => $request->query('date_from'),
             'date_to' => $request->query('date_to'),
-            'status' => $request->query('status', 'all'),
-            'payment_method' => $request->query('payment_method', 'all'),
-            'vendor' => $request->query('vendor', 'all'),
-            'location' => $request->query('location', 'all'),
-            'provider' => $request->query('provider', 'all'),
-            'settlement' => $request->query('settlement', 'all'),
-            'payable_type' => $request->query('payable_type', 'all'),
-            'sort' => $request->query('sort', 'date_desc'),
+            'status' => (string) $request->query('status', 'all'),
+            'payment_method' => (string) $request->query('payment_method', 'all'),
+            'vendor' => (string) $request->query('vendor', 'all'),
+            'location' => (string) $request->query('location', 'all'),
+            'provider' => (string) $request->query('provider', 'all'),
+            'settlement' => (string) $request->query('settlement', 'all'),
+            'payable_type' => (string) $request->query('payable_type', 'all'),
+            'sort' => (string) $request->query('sort', 'date_desc'),
         ];
 
-        $transactions = $this->adminService->getNationalTransactions($filters);
+        $transactions = $this->queryAdminTransactions($filters);
         $filename = 'nusapark-transactions-' . date('Ymd-His') . '.csv';
 
         $headers = [
@@ -2320,6 +2709,251 @@ class AdminController extends Controller
     /**
      * Display the national Operational Alerts interface (Page 48).
      */
+    protected function mapAlertCategory(string $rawCat): string
+    {
+        return match ($rawCat) {
+            'iot', 'gate', 'vehicle' => 'iot',
+            'payment' => 'payment',
+            'parking', 'reservation' => 'capacity',
+            'security' => 'compliance',
+            default => 'infra',
+        };
+    }
+
+    protected function formatAdminNotificationAlert(Notification $n): array
+    {
+        $meta = is_array($n->metadata_json) ? $n->metadata_json : [];
+        $event = $n->systemEvent;
+        $rawCat = $n->category?->value ?? (string) $n->category;
+        $uiCat = $this->mapAlertCategory($rawCat);
+        $rawPriority = $n->priority?->value ?? 'info';
+        $severity = match ($rawPriority) {
+            'critical' => 'critical',
+            'warning' => 'high',
+            default => 'info',
+        };
+
+        $triage = is_array($meta['admin_triage'] ?? null) ? $meta['admin_triage'] : [];
+        $lifecycle = (string) ($triage['lifecycle'] ?? ($n->is_read ? 'acknowledged' : 'new'));
+
+        return [
+            'id' => 'DBN-' . $n->id,
+            'title' => $n->title,
+            'severity' => $severity,
+            'category' => $uiCat,
+            'category_label' => AdminService::ALERT_CATEGORIES[$uiCat] ?? ucfirst($uiCat),
+            'vendor_id' => $n->vendor_id ? (string) $n->vendor_id : 'platform',
+            'vendor_name' => $meta['vendor_name'] ?? ($n->vendor?->company_name ?? $n->vendor?->name ?? 'Platform Operations'),
+            'location_name' => $meta['location_name'] ?? ($n->location?->name ?? 'Global Cluster'),
+            'location_city' => $n->location?->city ?? 'Indonesia',
+            'resource_type' => $event?->event_type ?? ($n->reference_type ?? 'System Notification'),
+            'resource_id' => (string) ($meta['reference_code'] ?? $meta['device_code'] ?? $n->reference_id ?? ('EVT-' . ($n->system_event_id ?? $n->id))),
+            'description' => $n->message,
+            'diagnostic_summary' => (string) ($meta['error_message'] ?? $meta['reason'] ?? ('Event ' . ($event?->event_type ?? 'SYSTEM') . ' | Channel: ' . $n->delivery_channel)),
+            'repeat_count' => (int) ($meta['repeat_count'] ?? ($event?->attempts ?? 1)),
+            'first_seen' => $n->created_at?->format('d M Y, H:i') . ' WIB',
+            'last_seen' => $n->updated_at?->format('d M Y, H:i') . ' WIB',
+            'freshness' => $n->created_at?->diffForHumans() ?? 'just now',
+            'lifecycle' => $lifecycle,
+            'lifecycle_label' => AdminService::ALERT_LIFECYCLES[$lifecycle] ?? ucfirst($lifecycle),
+            'acknowledged_by' => $triage['acknowledged_by'] ?? null,
+            'acknowledged_at' => $triage['acknowledged_at'] ?? null,
+            'resolved_by' => $triage['resolved_by'] ?? null,
+            'resolved_at' => $triage['resolved_at'] ?? null,
+            'resolution_note' => $triage['resolution_note'] ?? null,
+            'related_route' => $n->action_url ?? '/admin/alerts',
+        ];
+    }
+
+    protected function formatSystemEventAlert(SystemEvent $e): array
+    {
+        $payload = is_array($e->payload_json) ? $e->payload_json : [];
+        $rawCat = $e->category?->value ?? (string) $e->category;
+        $uiCat = $this->mapAlertCategory($rawCat);
+        $rawPriority = $e->priority?->value ?? 'info';
+        $severity = match ($rawPriority) {
+            'critical' => 'critical',
+            'warning' => 'high',
+            default => 'info',
+        };
+
+        $triage = is_array($payload['admin_triage'] ?? null) ? $payload['admin_triage'] : [];
+        $lifecycle = (string) ($triage['lifecycle'] ?? 'new');
+
+        return [
+            'id' => 'DBE-' . $e->id,
+            'title' => str_replace('_', ' ', ucwords(strtolower($e->event_type), '_')),
+            'severity' => $severity,
+            'category' => $uiCat,
+            'category_label' => AdminService::ALERT_CATEGORIES[$uiCat] ?? ucfirst($uiCat),
+            'vendor_id' => $e->vendor_id ? (string) $e->vendor_id : 'platform',
+            'vendor_name' => $payload['vendor_name'] ?? 'Platform Operations',
+            'location_name' => $payload['location_name'] ?? ($e->location?->name ?? 'Platform Edge'),
+            'location_city' => $e->location?->city ?? 'Indonesia',
+            'resource_type' => $e->source . ' / ' . ($e->related_type ?? 'SystemEvent'),
+            'resource_id' => (string) ($payload['device_code'] ?? $payload['reference_code'] ?? $e->related_id ?? $e->event_uuid),
+            'description' => (string) ($payload['message'] ?? $payload['error_message'] ?? $e->last_error ?? ('System event ' . $e->event_type . ' recorded at ' . ($e->occurred_at?->toDateTimeString() ?? ''))),
+            'diagnostic_summary' => (string) ($e->last_error ?? ('Status: ' . ($e->processing_status?->value ?? 'recorded') . ' | Attempts: ' . $e->attempts)),
+            'repeat_count' => max(1, (int) $e->attempts),
+            'first_seen' => ($e->occurred_at ?? $e->created_at)?->format('d M Y, H:i') . ' WIB',
+            'last_seen' => $e->updated_at?->format('d M Y, H:i') . ' WIB',
+            'freshness' => ($e->occurred_at ?? $e->created_at)?->diffForHumans() ?? 'just now',
+            'lifecycle' => $lifecycle,
+            'lifecycle_label' => AdminService::ALERT_LIFECYCLES[$lifecycle] ?? ucfirst($lifecycle),
+            'acknowledged_by' => $triage['acknowledged_by'] ?? null,
+            'acknowledged_at' => $triage['acknowledged_at'] ?? null,
+            'resolved_by' => $triage['resolved_by'] ?? null,
+            'resolved_at' => $triage['resolved_at'] ?? null,
+            'resolution_note' => $triage['resolution_note'] ?? null,
+            'related_route' => '/admin/alerts',
+        ];
+    }
+
+    /**
+     * Load database-backed alerts and merge with legacy admin alerts cleanly.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    protected function loadDbAdminAlerts(): array
+    {
+        $adminNotifications = Notification::withoutVendorScope()
+            ->with(['location', 'vendor', 'systemEvent'])
+            ->where('portal_scope', 'admin')
+            ->whereNull('archived_at')
+            ->latest('id')
+            ->limit(100)
+            ->get();
+
+        $coveredEventIds = $adminNotifications->pluck('system_event_id')->filter()->unique()->all();
+
+        $events = SystemEvent::withoutVendorScope()
+            ->with(['location'])
+            ->whereIn('priority', ['warning', 'critical'])
+            ->when(! empty($coveredEventIds), fn ($q) => $q->whereNotIn('id', $coveredEventIds))
+            ->latest('id')
+            ->limit(50)
+            ->get();
+
+        $items = [];
+        foreach ($adminNotifications as $n) {
+            $items[] = $this->formatAdminNotificationAlert($n);
+        }
+        foreach ($events as $e) {
+            $items[] = $this->formatSystemEventAlert($e);
+        }
+
+        return $items;
+    }
+
+    protected function filterCombinedAlerts(array $filters): array
+    {
+        $dbAlerts = $this->loadDbAdminAlerts();
+        $all = array_merge($dbAlerts, $this->adminService->filterAlerts([]));
+
+        $q = trim(strtolower($filters['q'] ?? ''));
+        if ($q !== '') {
+            $all = array_filter($all, fn (array $alt) => str_contains(strtolower($alt['id'] ?? ''), $q)
+                || str_contains(strtolower($alt['title'] ?? ''), $q)
+                || str_contains(strtolower($alt['vendor_name'] ?? ''), $q)
+                || str_contains(strtolower($alt['location_name'] ?? ''), $q)
+                || str_contains(strtolower($alt['resource_id'] ?? ''), $q)
+                || str_contains(strtolower($alt['description'] ?? ''), $q)
+                || str_contains(strtolower($alt['diagnostic_summary'] ?? ''), $q));
+        }
+
+        if (($filters['severity'] ?? 'all') !== 'all') {
+            $all = array_filter($all, fn (array $alt) => ($alt['severity'] ?? '') === $filters['severity']);
+        }
+        if (($filters['category'] ?? 'all') !== 'all') {
+            $all = array_filter($all, fn (array $alt) => ($alt['category'] ?? '') === $filters['category']);
+        }
+        if (($filters['vendor'] ?? 'all') !== 'all') {
+            $all = array_filter($all, fn (array $alt) => (string) ($alt['vendor_id'] ?? '') === (string) $filters['vendor']);
+        }
+        $lifecycleFilter = $filters['lifecycle'] ?? 'all';
+        if ($lifecycleFilter !== 'all') {
+            if ($lifecycleFilter === 'active') {
+                $all = array_filter($all, fn (array $alt) => in_array($alt['lifecycle'] ?? '', ['new', 'acknowledged', 'investigating'], true));
+            } else {
+                $all = array_filter($all, fn (array $alt) => ($alt['lifecycle'] ?? '') === $lifecycleFilter);
+            }
+        }
+
+        $all = array_values($all);
+        $sort = $filters['sort'] ?? 'priority_desc';
+        $sevWeights = ['critical' => 4, 'high' => 3, 'medium' => 2, 'low' => 1, 'info' => 0];
+        usort($all, fn (array $a, array $b) => match ($sort) {
+            'priority_asc' => ($sevWeights[$a['severity'] ?? 'info'] ?? 0) <=> ($sevWeights[$b['severity'] ?? 'info'] ?? 0),
+            'repeat_desc' => ($b['repeat_count'] ?? 0) <=> ($a['repeat_count'] ?? 0),
+            'title_asc' => strcmp($a['title'] ?? '', $b['title'] ?? ''),
+            default => ($sevWeights[$b['severity'] ?? 'info'] ?? 0) <=> ($sevWeights[$a['severity'] ?? 'info'] ?? 0),
+        });
+
+        return $all;
+    }
+
+    protected function triageDbAlert(string $id, string $lifecycle, string $adminName, ?string $note = null, ?int $suppressHours = null): ?array
+    {
+        if (str_starts_with($id, 'DBN-') && is_numeric(substr($id, 4))) {
+            $n = Notification::withoutVendorScope()->find((int) substr($id, 4));
+            if (! $n) {
+                return null;
+            }
+            $meta = is_array($n->metadata_json) ? $n->metadata_json : [];
+            $triage = is_array($meta['admin_triage'] ?? null) ? $meta['admin_triage'] : [];
+            $triage['lifecycle'] = $lifecycle;
+            if ($lifecycle === 'acknowledged') {
+                $triage['acknowledged_by'] = $adminName;
+                $triage['acknowledged_at'] = now()->toIso8601String();
+            } elseif ($lifecycle === 'resolved') {
+                $triage['resolved_by'] = $adminName;
+                $triage['resolved_at'] = now()->toIso8601String();
+                $triage['resolution_note'] = $note;
+            } elseif ($lifecycle === 'suppressed') {
+                $triage['resolution_note'] = $note;
+                $triage['suppressed_until'] = now()->addHours($suppressHours ?? 24)->toIso8601String();
+            }
+            $meta['admin_triage'] = $triage;
+            $n->forceFill([
+                'is_read' => true,
+                'read_at' => $n->read_at ?? now(),
+                'metadata_json' => $meta,
+            ])->save();
+
+            return $this->formatAdminNotificationAlert($n->fresh(['location', 'vendor', 'systemEvent']));
+        }
+
+        if (str_starts_with($id, 'DBE-') && is_numeric(substr($id, 4))) {
+            $e = SystemEvent::withoutVendorScope()->find((int) substr($id, 4));
+            if (! $e) {
+                return null;
+            }
+            $payload = is_array($e->payload_json) ? $e->payload_json : [];
+            $triage = is_array($payload['admin_triage'] ?? null) ? $payload['admin_triage'] : [];
+            $triage['lifecycle'] = $lifecycle;
+            if ($lifecycle === 'acknowledged') {
+                $triage['acknowledged_by'] = $adminName;
+                $triage['acknowledged_at'] = now()->toIso8601String();
+            } elseif ($lifecycle === 'resolved') {
+                $triage['resolved_by'] = $adminName;
+                $triage['resolved_at'] = now()->toIso8601String();
+                $triage['resolution_note'] = $note;
+            } elseif ($lifecycle === 'suppressed') {
+                $triage['resolution_note'] = $note;
+                $triage['suppressed_until'] = now()->addHours($suppressHours ?? 24)->toIso8601String();
+            }
+            $payload['admin_triage'] = $triage;
+            $e->forceFill(['payload_json' => $payload])->save();
+
+            return $this->formatSystemEventAlert($e->fresh(['location']));
+        }
+
+        return null;
+    }
+
+    /**
+     * Display the national Operational Alerts interface (Page 48).
+     */
     public function alerts(Request $request): View
     {
         $filters = [
@@ -2331,28 +2965,62 @@ class AdminController extends Controller
             'sort' => $request->query('sort', 'priority_desc'),
         ];
 
-        // Filtered alerts dataset
-        $allAlerts = $this->adminService->filterAlerts($filters);
-        $summary = $this->adminService->getAlertSummaryMetrics($allAlerts);
+        $allAlerts = $this->filterCombinedAlerts($filters);
+        $unfilteredAll = $this->filterCombinedAlerts(['lifecycle' => 'all']);
 
-        // Server-side pagination (10 alerts per page)
-        $total = count($allAlerts);
-        $perPage = 10;
-        $currentPage = max(1, (int)$request->query('page', 1));
-        $totalPages = max(1, (int)ceil($total / $perPage));
-        $currentPage = min($currentPage, $totalPages);
-        $offset = ($currentPage - 1) * $perPage;
-
-        $pagedAlerts = array_slice($allAlerts, $offset, $perPage);
-
-        // Selected alert for slide-over drawer inspection
-        $detailId = $request->query('detail');
-        $selectedAlert = null;
-        if (!empty($detailId)) {
-            $selectedAlert = $this->adminService->getAlertById($detailId);
+        $activeCount = 0;
+        $criticalCount = 0;
+        $highCount = 0;
+        $unacknowledgedCount = 0;
+        $investigatingCount = 0;
+        $resolvedCount = 0;
+        $suppressedCount = 0;
+        foreach ($unfilteredAll as $alt) {
+            $lc = $alt['lifecycle'] ?? 'new';
+            $sev = $alt['severity'] ?? 'info';
+            if (in_array($lc, ['new', 'acknowledged', 'investigating'], true)) {
+                $activeCount++;
+                if ($sev === 'critical') {
+                    $criticalCount++;
+                } elseif ($sev === 'high') {
+                    $highCount++;
+                }
+            }
+            match ($lc) {
+                'new' => $unacknowledgedCount++,
+                'investigating' => $investigatingCount++,
+                'resolved' => $resolvedCount++,
+                'suppressed' => $suppressedCount++,
+                default => null,
+            };
         }
 
-        // Supporting data for filters
+        $summary = [
+            'total_alerts' => count($unfilteredAll),
+            'active_alerts' => $activeCount,
+            'critical_alerts' => $criticalCount,
+            'high_alerts' => $highCount,
+            'unacknowledged_alerts' => $unacknowledgedCount,
+            'investigating_alerts' => $investigatingCount,
+            'resolved_alerts' => $resolvedCount,
+            'suppressed_alerts' => $suppressedCount,
+        ];
+
+        $total = count($allAlerts);
+        $perPage = 10;
+        $currentPage = max(1, (int) $request->query('page', 1));
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        $currentPage = min($currentPage, $totalPages);
+        $offset = ($currentPage - 1) * $perPage;
+        $pagedAlerts = array_slice($allAlerts, $offset, $perPage);
+
+        $detailId = $request->query('detail');
+        $selectedAlert = null;
+        if (! empty($detailId)) {
+            $selectedAlert = collect($unfilteredAll)->firstWhere('id', $detailId)
+                ?? $this->adminService->getAlertById($detailId);
+        }
+
         $tenants = $this->adminService->getStoredTenants();
 
         return view('admin.alerts', [
@@ -2384,9 +3052,11 @@ class AdminController extends Controller
             'note' => 'nullable|string|max:255',
         ]);
 
-        $updated = $this->adminService->acknowledgeAlert($id, 'Super Admin (Ops Root)', $validated['note'] ?? null);
+        $adminName = $this->resolveAdminUser($request)->name ?? 'Super Admin (Ops Root)';
+        $updated = $this->triageDbAlert($id, 'acknowledged', $adminName, $validated['note'] ?? null)
+            ?? $this->adminService->acknowledgeAlert($id, $adminName, $validated['note'] ?? null);
 
-        if (!$updated) {
+        if (! $updated) {
             return redirect()->back()->with('error', "Alert \"{$id}\" could not be acknowledged.");
         }
 
@@ -2403,9 +3073,11 @@ class AdminController extends Controller
             'resolution_note' => 'required|string|max:500',
         ]);
 
-        $updated = $this->adminService->resolveAlert($id, 'Super Admin (Ops Root)', $validated['resolution_note']);
+        $adminName = $this->resolveAdminUser($request)->name ?? 'Super Admin (Ops Root)';
+        $updated = $this->triageDbAlert($id, 'resolved', $adminName, $validated['resolution_note'])
+            ?? $this->adminService->resolveAlert($id, $adminName, $validated['resolution_note']);
 
-        if (!$updated) {
+        if (! $updated) {
             return redirect()->back()->with('error', "Alert \"{$id}\" could not be resolved.");
         }
 
@@ -2423,10 +3095,12 @@ class AdminController extends Controller
             'hours' => 'nullable|integer|min:1|max:168',
         ]);
 
-        $hours = (int)($validated['hours'] ?? 24);
-        $updated = $this->adminService->suppressAlert($id, 'Super Admin (Ops Root)', $validated['reason'], $hours);
+        $hours = (int) ($validated['hours'] ?? 24);
+        $adminName = $this->resolveAdminUser($request)->name ?? 'Super Admin (Ops Root)';
+        $updated = $this->triageDbAlert($id, 'suppressed', $adminName, $validated['reason'], $hours)
+            ?? $this->adminService->suppressAlert($id, $adminName, $validated['reason'], $hours);
 
-        if (!$updated) {
+        if (! $updated) {
             return redirect()->back()->with('error', "Alert \"{$id}\" could not be suppressed.");
         }
 
@@ -2448,17 +3122,30 @@ class AdminController extends Controller
 
         $action = $validated['action'];
         $ids = $validated['selected_alerts'];
+        $adminName = $this->resolveAdminUser($request)->name ?? 'Super Admin (Ops Root)';
+        $note = $validated['bulk_note'] ?: 'Bulk resolved by Super Admin';
+
+        $dbCount = 0;
+        $legacyIds = [];
+        foreach ($ids as $id) {
+            if (str_starts_with($id, 'DBN-') || str_starts_with($id, 'DBE-')) {
+                if ($this->triageDbAlert($id, $action === 'acknowledge' ? 'acknowledged' : 'resolved', $adminName, $note)) {
+                    $dbCount++;
+                }
+            } else {
+                $legacyIds[] = $id;
+            }
+        }
 
         if ($action === 'acknowledge') {
-            $count = $this->adminService->bulkAcknowledgeAlerts($ids, 'Super Admin (Ops Root)');
+            $count = $dbCount + (empty($legacyIds) ? 0 : $this->adminService->bulkAcknowledgeAlerts($legacyIds, $adminName));
             return redirect()->route('admin.alerts')
                 ->with('success', "Successfully acknowledged {$count} operational alert(s).");
-        } else {
-            $note = $validated['bulk_note'] ?: 'Bulk resolved by Super Admin';
-            $count = $this->adminService->bulkResolveAlerts($ids, 'Super Admin (Ops Root)', $note);
-            return redirect()->route('admin.alerts')
-                ->with('success', "Successfully marked {$count} operational alert(s) as resolved.");
         }
+
+        $count = $dbCount + (empty($legacyIds) ? 0 : $this->adminService->bulkResolveAlerts($legacyIds, $adminName, $note));
+        return redirect()->route('admin.alerts')
+            ->with('success', "Successfully marked {$count} operational alert(s) as resolved.");
     }
 
     /**
@@ -2466,9 +3153,22 @@ class AdminController extends Controller
      */
     public function apiAlert(Request $request, string $id): JsonResponse
     {
-        $alert = $this->adminService->getAlertById($id);
+        $alert = null;
+        if (str_starts_with($id, 'DBN-') && is_numeric(substr($id, 4))) {
+            $n = Notification::withoutVendorScope()->with(['location', 'vendor', 'systemEvent'])->find((int) substr($id, 4));
+            if ($n && $n->portal_scope === 'admin') {
+                $alert = $this->formatAdminNotificationAlert($n);
+            }
+        } elseif (str_starts_with($id, 'DBE-') && is_numeric(substr($id, 4))) {
+            $e = SystemEvent::withoutVendorScope()->with(['location'])->find((int) substr($id, 4));
+            if ($e) {
+                $alert = $this->formatSystemEventAlert($e);
+            }
+        }
 
-        if (!$alert) {
+        $alert ??= $this->adminService->getAlertById($id);
+
+        if (! $alert) {
             return response()->json([
                 'success' => false,
                 'message' => "Operational alert \"{$id}\" not found in monitoring registry.",
@@ -3583,6 +4283,121 @@ class AdminController extends Controller
 
         return redirect()->route('admin.platform-settings')
             ->with('success', 'All platform settings have been successfully restored to initial factory defaults.');
+    }
+
+    /**
+     * Query platform-wide real database Transaction records for Super Admin oversight.
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function queryAdminTransactions(array $filters): array
+    {
+        $query = Transaction::withoutVendorScope()
+            ->with(['location.vendor', 'parkingSession.entryGate', 'parkingSession.exitGate', 'parkingSession.vehicle', 'reservation', 'paymentMethod', 'user', 'payments']);
+
+        if (! empty($filters['vendor']) && $filters['vendor'] !== 'all' && is_numeric($filters['vendor'])) {
+            $query->where('vendor_id', (int) $filters['vendor']);
+        }
+
+        if (! empty($filters['location']) && $filters['location'] !== 'all' && is_numeric($filters['location'])) {
+            $query->where('location_id', (int) $filters['location']);
+        }
+
+        $now = now('Asia/Jakarta');
+        $period = $filters['period'] ?? 'all';
+        if (! empty($filters['date_from']) && ! empty($filters['date_to'])) {
+            $query->whereBetween('created_at', [
+                \Carbon\Carbon::parse($filters['date_from'], 'Asia/Jakarta')->startOfDay()->utc(),
+                \Carbon\Carbon::parse($filters['date_to'], 'Asia/Jakarta')->endOfDay()->utc(),
+            ]);
+        } elseif ($period === 'today') {
+            $query->where('created_at', '>=', $now->copy()->startOfDay()->utc());
+        } elseif ($period === 'yesterday') {
+            $query->whereBetween('created_at', [
+                $now->copy()->subDay()->startOfDay()->utc(),
+                $now->copy()->subDay()->endOfDay()->utc(),
+            ]);
+        } elseif ($period === '7d' || $period === '7days') {
+            $query->where('created_at', '>=', $now->copy()->subDays(6)->startOfDay()->utc());
+        } elseif ($period === '30d' || $period === 'month') {
+            $query->where('created_at', '>=', $now->copy()->subDays(29)->startOfDay()->utc());
+        }
+
+        $items = $query->get()->map(fn (Transaction $t) => TransactionWebPresenter::vendorTransaction($t));
+
+        foreach ([
+            'status' => 'transaction_status',
+            'payment_method' => 'payment_method',
+            'provider' => 'gateway_provider',
+            'settlement' => 'settlement_status',
+            'payable_type' => 'payable_type',
+        ] as $filterKey => $field) {
+            if (! empty($filters[$filterKey]) && $filters[$filterKey] !== 'all') {
+                $val = $filters[$filterKey];
+                $items = $items->filter(fn (array $t) => ($t[$field] ?? null) === $val);
+            }
+        }
+
+        $q = trim((string) ($filters['q'] ?? ''));
+        if ($q !== '') {
+            $needle = mb_strtolower($q);
+            $items = $items->filter(function (array $t) use ($needle) {
+                $hay = mb_strtolower(
+                    $t['transaction_reference'] . ' ' . ($t['provider_reference'] ?? '')
+                    . ' ' . $t['payable_reference'] . ' ' . $t['vehicle_plate']
+                    . ' ' . $t['facility_name'] . ' ' . $t['vendor_name']
+                );
+
+                return str_contains($hay, $needle);
+            });
+        }
+
+        $sort = $filters['sort'] ?? 'date_desc';
+        $sorted = match ($sort) {
+            'date_asc' => $items->sortBy('created_timestamp'),
+            'amount_desc' => $items->sortByDesc('amount'),
+            'amount_asc' => $items->sortBy('amount'),
+            'status' => $items->sortBy('transaction_status'),
+            default => $items->sortByDesc('created_timestamp'),
+        };
+
+        return $sorted->values()->all();
+    }
+
+    protected function computeAdminTransactionSummary(array $transactions): array
+    {
+        $totalCount = count($transactions);
+        $successful = array_filter($transactions, fn ($t) => $t['transaction_status'] === 'successful');
+        $pending = array_filter($transactions, fn ($t) => $t['transaction_status'] === 'pending');
+        $failed = array_filter($transactions, fn ($t) => in_array($t['transaction_status'], ['failed', 'expired'], true));
+        $refunded = array_filter($transactions, fn ($t) => $t['transaction_status'] === 'refunded');
+
+        $grossVol = array_sum(array_map(fn ($t) => (int) $t['amount'], $transactions));
+        $successVol = array_sum(array_map(fn ($t) => (int) $t['amount'], $successful));
+        $pendingVol = array_sum(array_map(fn ($t) => (int) $t['amount'], $pending));
+        $failedVol = array_sum(array_map(fn ($t) => (int) $t['amount'], $failed));
+        $refundedVol = array_sum(array_map(fn ($t) => (int) ($t['refunded_amount'] ?: $t['amount']), $refunded));
+        $netSettledVol = max(0, $successVol - $refundedVol);
+
+        return [
+            'total_transactions_count' => $totalCount,
+            'gross_volume' => $grossVol,
+            'formatted_gross_volume' => TransactionWebPresenter::formatIdr($grossVol),
+            'successful_count' => count($successful),
+            'success_rate' => $totalCount > 0 ? round((count($successful) / $totalCount) * 100, 1) : 100.0,
+            'success_volume' => $successVol,
+            'formatted_success_volume' => TransactionWebPresenter::formatIdr($successVol),
+            'pending_count' => count($pending),
+            'pending_volume' => $pendingVol,
+            'formatted_pending_volume' => TransactionWebPresenter::formatIdr($pendingVol),
+            'failed_count' => count($failed),
+            'failed_volume' => $failedVol,
+            'formatted_failed_volume' => TransactionWebPresenter::formatIdr($failedVol),
+            'refunded_volume' => $refundedVol,
+            'formatted_refunded_volume' => TransactionWebPresenter::formatIdr($refundedVol),
+            'net_settled_volume' => $netSettledVol,
+            'formatted_net_settled_volume' => TransactionWebPresenter::formatIdr($netSettledVol),
+        ];
     }
 }
 

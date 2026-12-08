@@ -111,6 +111,9 @@
                 </svg>
                 <span class="hidden sm:inline">Refresh</span>
             </button>
+            <span class="hidden md:inline-flex items-center px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-[11px] font-semibold" title="Status updated via backend polling">
+                Polling · {{ $metrics['last_sync'] }}
+            </span>
 
             <!-- Add Gate Action -->
             <button type="button" 
@@ -574,7 +577,8 @@
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                                 </button>
 
-                                <!-- Remote Physical Control Modal -->
+                                <!-- Remote Physical Control Modal (Authorized Permission Only) -->
+                                @if(auth()->user()?->isSuperAdmin() || auth()->user()?->hasPermission('open_gate', $gate['vendor_id'] ?? auth()->user()?->resolvedVendorId()))
                                 <button type="button" 
                                         onclick="openCommandModal('{{ $gate['id'] }}', '{{ $gate['code'] }}', '{{ $gate['name'] }}', '{{ $gate['barrier_position'] ?? 'closed' }}', '{{ $gate['connectivity'] }}')" 
                                         class="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-dark)] text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer shadow-2xs"
@@ -582,6 +586,7 @@
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
                                     <span>Control</span>
                                 </button>
+                                @endif
 
                                 <!-- Secondary Actions Menu -->
                                 <div class="relative inline-block text-left" x-data="{ open: false }">
@@ -1244,30 +1249,33 @@
                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
                         </div>
 
-                        <!-- Controller ID -->
+                        <!-- Associated IoT Device -->
                         <div>
-                            <label for="add-controller" class="block text-xs font-bold text-slate-800 mb-1">
-                                Controller ID <span class="text-red-500">*</span>
+                            <label for="add-device" class="block text-xs font-bold text-slate-800 mb-1">
+                                Associated IoT Device (Optional)
                             </label>
-                            <input type="text" 
-                                   id="add-controller" 
-                                   name="controller_id" 
-                                   required 
-                                   placeholder="e.g. CTR-XYZ-IN04" 
-                                   class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                            <select id="add-device"
+                                    name="associated_device_id"
+                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                                <option value="">Unassigned (Configure Later)</option>
+                                @foreach($iotDevices ?? [] as $dev)
+                                    <option value="{{ $dev->id }}">{{ $dev->device_code }} — {{ $dev->device_name }}</option>
+                                @endforeach
+                            </select>
                         </div>
 
-                        <!-- IP Address -->
+                        <!-- Connection Status -->
                         <div>
-                            <label for="add-ip" class="block text-xs font-bold text-slate-800 mb-1">
-                                Controller IP Address <span class="text-red-500">*</span>
+                            <label for="add-conn-status" class="block text-xs font-bold text-slate-800 mb-1">
+                                Connection Status
                             </label>
-                            <input type="text" 
-                                   id="add-ip" 
-                                   name="ip_address" 
-                                   required 
-                                   placeholder="e.g. 192.168.10.14" 
-                                   class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                            <select id="add-conn-status"
+                                    name="connection_status"
+                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                                <option value="offline">Offline</option>
+                                <option value="online">Online</option>
+                                <option value="degraded">Degraded</option>
+                            </select>
                         </div>
 
                     </div>
@@ -1413,28 +1421,33 @@
                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
                         </div>
 
-                        <!-- Controller ID -->
+                        <!-- Associated IoT Device -->
                         <div>
-                            <label for="edit-controller" class="block text-xs font-bold text-slate-800 mb-1">
-                                Controller ID <span class="text-red-500">*</span>
+                            <label for="edit-device" class="block text-xs font-bold text-slate-800 mb-1">
+                                Associated IoT Device
                             </label>
-                            <input type="text" 
-                                   id="edit-controller" 
-                                   name="controller_id" 
-                                   required 
-                                   class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                            <select id="edit-device"
+                                    name="associated_device_id"
+                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                                <option value="">Unassigned</option>
+                                @foreach($iotDevices ?? [] as $dev)
+                                    <option value="{{ $dev->id }}">{{ $dev->device_code }} — {{ $dev->device_name }}</option>
+                                @endforeach
+                            </select>
                         </div>
 
-                        <!-- IP Address -->
+                        <!-- Connection Status -->
                         <div>
-                            <label for="edit-ip" class="block text-xs font-bold text-slate-800 mb-1">
-                                IP Address <span class="text-red-500">*</span>
+                            <label for="edit-conn-status" class="block text-xs font-bold text-slate-800 mb-1">
+                                Connection Status
                             </label>
-                            <input type="text" 
-                                   id="edit-ip" 
-                                   name="ip_address" 
-                                   required 
-                                   class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                            <select id="edit-conn-status"
+                                    name="connection_status"
+                                    class="w-full px-3 py-2 rounded-xl border border-[var(--border)] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
+                                <option value="offline">Offline</option>
+                                <option value="online">Online</option>
+                                <option value="degraded">Degraded</option>
+                            </select>
                         </div>
 
                     </div>
@@ -1766,11 +1779,10 @@
                     document.getElementById('edit-lane').value = g.lane_name || '';
                     document.getElementById('edit-direction').value = g.direction || 'entry';
                     document.getElementById('edit-barrier-type').value = g.barrier_type || '';
-                    document.getElementById('edit-barrier-model').value = g.barrier_model || '';
-                    document.getElementById('edit-controller').value = g.controller_id || '';
-                    document.getElementById('edit-ip').value = g.ip_address || '';
+                    document.getElementById('edit-device').value = g.associated_device_id || '';
+                    document.getElementById('edit-conn-status').value = g.connection_status || 'offline';
                     document.getElementById('edit-status').value = g.operational_status || 'Operational';
-                    document.getElementById('edit-fault').value = g.fault_description || '';
+                    document.getElementById('edit-fault').value = g.fault_description || g.description || '';
 
                     modal.classList.remove('hidden');
                 });

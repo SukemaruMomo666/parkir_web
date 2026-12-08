@@ -13,11 +13,10 @@ class RoleMiddleware
      * Handle an incoming request.
      *
      * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
-     * @param  string  $role
      */
     public function handle(Request $request, Closure $next, string $role): Response
     {
-        if (!Auth::check()) {
+        if (! Auth::check()) {
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json(['message' => 'Unauthenticated.'], 401);
             }
@@ -27,56 +26,40 @@ class RoleMiddleware
 
         $user = Auth::user();
 
-        // 1. Account Status Enforcement
-        if ($user->isSuspended()) {
+        // 1. Account Status Enforcement (blocks both Suspended and Inactive)
+        if ($user->isInactive()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
+            $msg = $user->isSuspended()
+                ? 'Your account has been suspended. Please contact platform administration.'
+                : 'Your account is currently inactive. Please contact platform administration.';
+
             if ($request->expectsJson() || $request->is('api/*')) {
-                return response()->json([
-                    'message' => 'Your account has been suspended. Please contact platform administration.',
-                ], 403);
+                return response()->json(['message' => $msg], 403);
             }
 
-            return redirect('/login')->with('error', 'Your account has been suspended. Please contact platform administration.');
+            return redirect('/login')->with('error', $msg);
         }
 
         // 2. Role-Based Portal Access Enforcement
-        $authorized = false;
+        $authorized = match (strtolower($role)) {
+            'admin', 'super_admin', 'superadmin', 'platform' => $user->isPlatformStaff(),
+            'vendor', 'vendor_staff' => $user->isVendor() || $user->isSuperAdmin(),
+            'driver' => $user->isDriver() || $user->isVendor() || $user->isPlatformStaff(),
+            default => $user->hasRole($role),
+        };
 
-        switch (strtolower($role)) {
-            case 'admin':
-            case 'super_admin':
-            case 'superadmin':
-                $authorized = $user->isSuperAdmin();
-                break;
-
-            case 'vendor':
-            case 'vendor_staff':
-                // Super Admins also have diagnostic oversight over vendor portals
-                $authorized = $user->isVendor() || $user->isSuperAdmin();
-                break;
-
-            case 'driver':
-                // All valid active users can access driver / motorist services
-                $authorized = $user->isDriver() || $user->isVendor() || $user->isSuperAdmin();
-                break;
-
-            default:
-                $authorized = false;
-                break;
-        }
-
-        if (!$authorized) {
+        if (! $authorized) {
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'message' => 'Forbidden: You do not have permissions to access this portal.',
                 ], 403);
             }
 
-            $dashboard = $user->dashboardRoute();
-            return redirect($dashboard)->with('error', 'Access denied: You do not have permission to access that area.');
+            return redirect($user->dashboardRoute())
+                ->with('error', 'Access denied: You do not have permission to access that area.');
         }
 
         return $next($request);

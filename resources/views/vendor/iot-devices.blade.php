@@ -296,8 +296,15 @@
                             onchange="document.getElementById('iot-filter-form').submit()"
                             class="w-full px-2.5 py-2 rounded-xl border border-[var(--border)] bg-slate-50 hover:bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] transition-all cursor-pointer">
                         <option value="all" {{ ($filters['device_type'] === 'all') ? 'selected' : '' }}>All Equipment Types</option>
-                        <option value="barrier_controller" {{ ($filters['device_type'] === 'barrier_controller') ? 'selected' : '' }}>Barrier PLC Controller</option>
+                        <option value="esp32_controller" {{ ($filters['device_type'] === 'esp32_controller') ? 'selected' : '' }}>ESP32 Controller</option>
+                        <option value="esp32_camera" {{ ($filters['device_type'] === 'esp32_camera') ? 'selected' : '' }}>ESP32-S3 Camera</option>
                         <option value="anpr_camera" {{ ($filters['device_type'] === 'anpr_camera') ? 'selected' : '' }}>ANPR Camera</option>
+                        <option value="qr_scanner" {{ ($filters['device_type'] === 'qr_scanner') ? 'selected' : '' }}>QR Scanner</option>
+                        <option value="lcd_display" {{ ($filters['device_type'] === 'lcd_display') ? 'selected' : '' }}>LCD Display</option>
+                        <option value="magnetic_sensor" {{ ($filters['device_type'] === 'magnetic_sensor') ? 'selected' : '' }}>Magnetic Sensor</option>
+                        <option value="servo_controller" {{ ($filters['device_type'] === 'servo_controller') ? 'selected' : '' }}>Servo Controller</option>
+                        <option value="iot_gateway" {{ ($filters['device_type'] === 'iot_gateway') ? 'selected' : '' }}>IoT Gateway</option>
+                        <option value="barrier_controller" {{ ($filters['device_type'] === 'barrier_controller') ? 'selected' : '' }}>Barrier PLC Controller</option>
                         <option value="slot_sensor" {{ ($filters['device_type'] === 'slot_sensor') ? 'selected' : '' }}>Slot Occupancy Sensor Hub</option>
                         <option value="guidance_display" {{ ($filters['device_type'] === 'guidance_display') ? 'selected' : '' }}>VMS LED Display</option>
                         <option value="payment_kiosk" {{ ($filters['device_type'] === 'payment_kiosk') ? 'selected' : '' }}>Payment Terminal Kiosk</option>
@@ -977,8 +984,15 @@
                         <div>
                             <label for="reg-type" class="block text-xs font-bold text-slate-700 mb-1">Equipment Type *</label>
                             <select id="reg-type" name="device_type" required class="w-full px-3 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--primary)]">
-                                <option value="barrier_controller">Barrier PLC Controller</option>
+                                <option value="esp32_controller">ESP32 Controller</option>
+                                <option value="esp32_camera">ESP32-S3 Camera</option>
                                 <option value="anpr_camera">ANPR Optical Camera</option>
+                                <option value="qr_scanner">QR Scanner</option>
+                                <option value="lcd_display">LCD Display</option>
+                                <option value="magnetic_sensor">Magnetic Sensor</option>
+                                <option value="servo_controller">Servo Controller</option>
+                                <option value="iot_gateway">IoT Gateway</option>
+                                <option value="barrier_controller">Barrier PLC Controller</option>
                                 <option value="slot_sensor">Slot Occupancy Sensor Hub</option>
                                 <option value="guidance_display">VMS LED Guidance Display</option>
                                 <option value="payment_kiosk">Payment Terminal Kiosk</option>

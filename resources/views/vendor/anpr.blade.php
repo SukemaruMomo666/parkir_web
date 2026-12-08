@@ -402,6 +402,34 @@
                 </div>
 
             </div>
+
+            <!-- Date & Engine Processing Status Filter Row -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+                <div>
+                    <label for="filter-processing-status" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Processing Status</label>
+                    <select id="filter-processing-status"
+                            name="processing_status"
+                            onchange="document.getElementById('anpr-filter-form').submit()"
+                            class="w-full px-2.5 py-2 rounded-xl border border-[var(--border)] bg-slate-50 hover:bg-white text-xs font-semibold text-slate-800">
+                        <option value="all" {{ (($filters['processing_status'] ?? 'all') === 'all') ? 'selected' : '' }}>All Processing Statuses</option>
+                        <option value="completed" {{ (($filters['processing_status'] ?? 'all') === 'completed') ? 'selected' : '' }}>Completed</option>
+                        <option value="needs_review" {{ (($filters['processing_status'] ?? 'all') === 'needs_review') ? 'selected' : '' }}>Needs Review</option>
+                        <option value="pending" {{ (($filters['processing_status'] ?? 'all') === 'pending') ? 'selected' : '' }}>Pending</option>
+                        <option value="processing" {{ (($filters['processing_status'] ?? 'all') === 'processing') ? 'selected' : '' }}>Processing</option>
+                        <option value="failed" {{ (($filters['processing_status'] ?? 'all') === 'failed') ? 'selected' : '' }}>Failed</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="filter-date-from" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">From Date</label>
+                    <input type="date" id="filter-date-from" name="date_from" value="{{ $filters['date_from'] ?? '' }}"
+                           class="w-full px-2.5 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs font-semibold text-slate-800">
+                </div>
+                <div>
+                    <label for="filter-date-to" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">To Date</label>
+                    <input type="date" id="filter-date-to" name="date_to" value="{{ $filters['date_to'] ?? '' }}"
+                           class="w-full px-2.5 py-2 rounded-xl border border-[var(--border)] bg-slate-50 text-xs font-semibold text-slate-800">
+                </div>
+            </div>
         </form>
 
         <!-- Banner Counter -->
@@ -983,6 +1011,7 @@
                             </div>
                             
                             <div class="relative w-full h-48 rounded-xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center select-none shadow-inner">
+                                ${e.image_url ? `<img src="${e.image_url}" alt="Captured Vehicle" class="absolute inset-0 w-full h-full object-cover opacity-85" />` : ''}
                                 <!-- Simulated Camera Telemetry Overlay -->
                                 <div class="absolute top-2.5 left-2.5 text-[9px] font-mono text-emerald-400 bg-slate-950/80 px-2 py-0.5 rounded border border-emerald-500/30">
                                     ● LIVE OCR CROP • ${e.camera_code}

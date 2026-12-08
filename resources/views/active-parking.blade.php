@@ -43,7 +43,23 @@
 
         </div>
 
-        @if(!isset($hasActiveSession) || $hasActiveSession)
+        @if(($hasActiveSession ?? false) && isset($activeSession) && $activeSession)
+            @php
+                $loc = $activeSession->location;
+                $tz = $loc?->timezone ?? 'Asia/Jakarta';
+                $enteredLocal = $activeSession->entered_at?->copy()->setTimezone($tz);
+                $estFee = (int) ($estimate['estimated_fee'] ?? $activeSession->total_fee);
+                $elapsedMinutes = (int) ($estimate['duration_minutes'] ?? 0);
+                $elapsedHours = intdiv($elapsedMinutes, 60);
+                $elapsedRemMins = $elapsedMinutes % 60;
+                $elapsedFormatted = $elapsedHours > 0 ? "{$elapsedHours}h {$elapsedRemMins}m" : "{$elapsedRemMins}m";
+                $slotLabel = $activeSession->parkingSlot?->slot_code ?? 'Free Bay';
+                $areaLabel = $activeSession->parkingArea?->name ?? 'Main Area';
+                $vehicleName = $activeSession->vehicle ? trim(($activeSession->vehicle->brand ?? '') . ' ' . ($activeSession->vehicle->model ?? '')) : 'Guest Vehicle';
+                $statusLabel = strtoupper(str_replace('_', ' ', $activeSession->status?->value ?? (string) $activeSession->status));
+                $ticketCode = $activeSession->ticket?->ticket_code;
+                $qrPayload = $activeSession->ticket?->qr_payload;
+            @endphp
             <!-- ACTIVE SESSION MAIN TWO-COLUMN GRID -->
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
                 
@@ -55,10 +71,20 @@
                         
                         <!-- Top Row: Active Status Badge & View on Map Link -->
                         <div class="flex items-center justify-between mb-3">
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold uppercase tracking-wider">
-                                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                                <span>ACTIVE</span>
-                            </span>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold uppercase tracking-wider">
+                                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                                    <span>{{ $statusLabel }}</span>
+                                </span>
+                                <span class="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
+                                    {{ $activeSession->session_code }}
+                                </span>
+                                @if($ticketCode)
+                                <span class="text-[11px] font-mono font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full" title="{{ $qrPayload }}">
+                                    Ticket: {{ $ticketCode }}
+                                </span>
+                                @endif
+                            </div>
 
                             <a href="#parking-map-widget" class="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700 transition-colors">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
@@ -68,11 +94,11 @@
 
                         <!-- Venue Name & Location -->
                         <h2 class="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                            Mall XYZ
+                            {{ $loc?->name ?? 'Parking Location' }}
                         </h2>
                         <p class="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5 mb-6">
                             <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                            <span>Jakarta Selatan</span>
+                            <span>{{ $loc?->city ?? 'Indonesia' }} {{ $loc?->address ? '· ' . $loc->address : '' }}</span>
                         </p>
 
                         <!-- 5 Key Metrics Boxes (Horizontal Grid) -->
@@ -87,8 +113,8 @@
                                     <span class="text-[10px] uppercase font-bold text-slate-400">Vehicle</span>
                                 </div>
                                 <div>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-900 truncate">B 1234 XYZ</div>
-                                    <span class="inline-block mt-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 text-[9px] font-bold">Toyota Avanza</span>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-900 truncate">{{ $activeSession->plate_number }}</div>
+                                    <span class="inline-block mt-1 px-1.5 py-0.5 rounded bg-blue-50 text-blue-600 text-[9px] font-bold">{{ $vehicleName !== '' ? $vehicleName : ucfirst((string) $activeSession->vehicle_type) }}</span>
                                 </div>
                             </div>
 
@@ -101,8 +127,8 @@
                                     <span class="text-[10px] uppercase font-bold text-slate-400">Parking Spot</span>
                                 </div>
                                 <div>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-900 truncate">B1 - A01</div>
-                                    <span class="text-[10px] text-slate-400 font-medium">Zone A</span>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-900 truncate">{{ $slotLabel }}</div>
+                                    <span class="text-[10px] text-slate-400 font-medium">{{ $areaLabel }}</span>
                                 </div>
                             </div>
 
@@ -115,8 +141,8 @@
                                     <span class="text-[10px] uppercase font-bold text-slate-400">Entry Time</span>
                                 </div>
                                 <div>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-900">11:01 AM</div>
-                                    <span class="text-[10px] text-slate-400 font-medium">Today, Oct 4</span>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-900">{{ $enteredLocal?->format('h:i A') ?? '-' }}</div>
+                                    <span class="text-[10px] text-slate-400 font-medium">{{ $enteredLocal?->format('d M Y') ?? '-' }}</span>
                                 </div>
                             </div>
 
@@ -129,8 +155,8 @@
                                     <span class="text-[10px] uppercase font-bold text-slate-400">Duration</span>
                                 </div>
                                 <div>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-900" id="liveDurationVal">1h 24m</div>
-                                    <span class="text-[10px] font-semibold text-emerald-600">(ongoing)</span>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-900" id="liveDurationVal">{{ $elapsedFormatted }}</div>
+                                    <span class="text-[10px] font-semibold text-emerald-600">(live estimate)</span>
                                 </div>
                             </div>
 
@@ -143,8 +169,8 @@
                                     <span class="text-[10px] uppercase font-bold text-slate-400">Estimated Fee</span>
                                 </div>
                                 <div>
-                                    <div class="text-xs sm:text-sm font-bold text-slate-900">Rp 12.000</div>
-                                    <a href="/pricing" class="text-[10px] text-blue-600 font-semibold hover:underline">View details</a>
+                                    <div class="text-xs sm:text-sm font-bold text-slate-900">Rp {{ number_format($estFee, 0, ',', '.') }}</div>
+                                    <span class="text-[10px] text-blue-600 font-semibold">{{ $estimate['rate_name'] ?? 'Standard Tariff' }}</span>
                                 </div>
                             </div>
 
@@ -156,11 +182,17 @@
                                 <div class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
                                     <span class="font-bold text-xs">i</span>
                                 </div>
-                                <span>You can pay for your parking session anytime before you exit.</span>
+                                <span>
+                                    @if($activeSession->isPaid())
+                                        Payment verified. You are cleared to exit the parking barrier.
+                                    @else
+                                        You can pay for your parking session anytime before you exit.
+                                    @endif
+                                </span>
                             </div>
 
-                            <a href="/payment?type=session" class="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-500/25 transition-all shrink-0">
-                                <span>Pay Fee</span>
+                            <a href="/payment?type=session&ref={{ urlencode($activeSession->session_code) }}" class="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-blue-500/25 transition-all shrink-0">
+                                <span>{{ $activeSession->isPaid() ? 'View Receipt' : 'Pay Fee' }}</span>
                                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                             </a>
                         </div>
@@ -203,9 +235,9 @@
                         </div>
 
                         <div class="flex items-center gap-2.5 shrink-0 self-end sm:self-center">
-                            <a href="/payment?type=session" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-all">
+                            <a href="/payment?type=session&ref={{ urlencode($activeSession->session_code) }}" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-all">
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 2-2h14v4z"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
-                                <span>Pay Now</span>
+                                <span>{{ $activeSession->isPaid() ? 'Cleared for Exit' : 'Pay Now' }}</span>
                                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                             </a>
                             <div class="w-7 h-7 rounded-full bg-white/80 border border-slate-200 flex items-center justify-center text-slate-400">
@@ -241,7 +273,7 @@
                             <!-- Location Pin on Map -->
                             <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
                                 <div class="bg-blue-600 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-md whitespace-nowrap mb-1">
-                                    Mall XYZ
+                                    {{ $loc?->name ?? 'Location' }}
                                 </div>
                                 <div class="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs ring-4 ring-blue-500/30 shadow-lg">
                                     P
@@ -258,9 +290,9 @@
                         <div class="flex items-center gap-3.5 pt-1">
                             <img src="{{ asset('images/mall-xyz.jpg') }}" alt="Mall XYZ Building" class="w-20 h-16 rounded-xl object-cover shadow-xs shrink-0" />
                             <div class="min-w-0 flex-1">
-                                <h4 class="text-sm font-bold text-slate-900 truncate">Mall XYZ</h4>
+                                <h4 class="text-sm font-bold text-slate-900 truncate">{{ $loc?->name ?? 'Parking Location' }}</h4>
                                 <div class="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                                    <span>📍 Jakarta Selatan</span>
+                                    <span>📍 {{ $loc?->city ?? 'Indonesia' }}</span>
                                 </div>
                                 <div class="flex items-center gap-2 mt-1">
                                     <span class="text-[10px] text-amber-500 font-semibold flex items-center gap-0.5">
@@ -306,11 +338,11 @@
                                 </div>
                                 <div>
                                     <h5 class="text-xs font-bold text-slate-900">Currently parked</h5>
-                                    <p class="text-[11px] text-slate-500 mt-0.5">You have been parked for 1h 24m</p>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">You have been parked for {{ $elapsedFormatted }}</p>
                                 </div>
                                 <div class="text-right shrink-0">
-                                    <div class="text-[11px] font-bold text-slate-900">11:01 AM</div>
-                                    <span class="text-[10px] text-slate-400">Today</span>
+                                    <div class="text-[11px] font-bold text-slate-900">{{ $enteredLocal?->format('h:i A') ?? '-' }}</div>
+                                    <span class="text-[10px] text-slate-400">{{ $enteredLocal?->format('d M') ?? '-' }}</span>
                                 </div>
                             </div>
 
@@ -319,11 +351,11 @@
                                 <div class="absolute left-0.5 top-1 w-3.5 h-3.5 rounded-full border-2 border-slate-300 bg-white"></div>
                                 <div>
                                     <h5 class="text-xs font-bold text-slate-900">Vehicle recognized</h5>
-                                    <p class="text-[11px] text-slate-500 mt-0.5">ANPR camera verified your vehicle</p>
+                                    <p class="text-[11px] text-slate-500 mt-0.5">{{ strtoupper((string) $activeSession->entry_method) }} verified your vehicle</p>
                                 </div>
                                 <div class="text-right shrink-0">
-                                    <div class="text-[11px] font-bold text-slate-900">11:01 AM</div>
-                                    <span class="text-[10px] text-slate-400">Today</span>
+                                    <div class="text-[11px] font-bold text-slate-900">{{ $enteredLocal?->format('h:i A') ?? '-' }}</div>
+                                    <span class="text-[10px] text-slate-400">{{ $enteredLocal?->format('d M') ?? '-' }}</span>
                                 </div>
                             </div>
 

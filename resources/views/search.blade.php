@@ -16,7 +16,13 @@
 
     <!-- MAIN DISCOVERY CONTENT -->
     <div class="flex-1 w-full">
-        <x-parking-discovery :isAuthenticated="false" />
+        <x-parking-discovery
+            :isAuthenticated="false"
+            :locationsData="$locationsData ?? []"
+            :cities="$cities ?? []"
+            :filters="$filters ?? []"
+            :updatedAt="$updatedAt ?? now()->toIso8601String()"
+        />
     </div>
 
     <!-- FOOTER -->

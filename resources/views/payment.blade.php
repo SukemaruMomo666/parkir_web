@@ -622,7 +622,7 @@
                         window.location.href = '/active-parking';
                     } else if (data.status === 'awaiting_payment') {
                         // Reload with awaiting_payment state
-                        window.location.href = `/payment?type=${formData.get('type')}&status=awaiting_payment&method=${formData.get('method')}`;
+                        window.location.href = `/payment?type=${formData.get('type')}&ref=${encodeURIComponent(formData.get('reference'))}&status=awaiting_payment&method=${formData.get('method')}`;
                     }
                 } else {
                     alert(data.message || 'Payment processing failed. Please try again.');
@@ -681,9 +681,9 @@
                 const data = await res.json();
 
                 if (data.status === 'successful') {
-                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&status=successful`;
+                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&ref={{ urlencode($payable['reference'] ?? '') }}&status=successful`;
                 } else if (data.status === 'expired') {
-                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&status=expired`;
+                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&ref={{ urlencode($payable['reference'] ?? '') }}&status=expired`;
                 } else if (userInitiated) {
                     alert('Payment is still awaiting scan or verification. Please complete payment on your banking app.');
                 }
@@ -713,7 +713,7 @@
                 });
                 const data = await res.json();
                 if (data.success) {
-                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&status=successful`;
+                    window.location.href = `/payment?type={{ $payable['type'] ?? 'session' }}&ref={{ urlencode($payable['reference'] ?? '') }}&status=successful`;
                 }
             } catch (e) {
                 console.error(e);
