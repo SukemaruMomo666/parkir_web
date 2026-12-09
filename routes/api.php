@@ -453,3 +453,51 @@ Route::prefix('v1')->group(function () {
         Route::post('/events', [DeviceAuthApiController::class, 'recordEvent'])->name('api.v1.iot.events');
     });
 });
+
+// Desktop App IoT Heartbeat Sync (Bearer Token via auth.api)
+Route::middleware('auth.api')->post('/v1/iot/desktop-heartbeat', function (\Illuminate\Http\Request $request) {
+    $user = $request->user();
+    $localIp = $request->input('local_ip');
+    $deviceCode = $request->input('device_code');
+
+    $query = \App\Models\IoTDevice::query();
+    if ($user && $user->resolvedVendorId()) {
+        $query->where('vendor_id', $user->resolvedVendorId());
+    }
+
+    $device = $query->where(function ($q) use ($localIp, $deviceCode) {
+        if ($localIp) {
+            $q->orWhere('local_ip', $localIp);
+        }
+        if ($deviceCode) {
+            $q->orWhere('device_code', $deviceCode);
+        }
+    })->first();
+
+    if (!$device) {
+        return response()->json(['message' => 'IoT device not found for this vendor.'], 404);
+    }
+
+    $device->update([
+        'connection_status' => \App\Enums\DeviceConnectionStatus::ONLINE,
+        'operational_status' => \App\Enums\DeviceOperationalStatus::HEALTHY,
+        'last_seen_at' => now(),
+        'last_heartbeat_at' => now(),
+        'uptime_seconds' => (int) $request->input('uptime_seconds', $device->uptime_seconds ?? 0),
+        'metadata_json' => array_merge($device->metadata_json ?? [], [
+            'rssi' => $request->input('rssi'),
+            'free_heap' => $request->input('free_heap'),
+            'free_psram' => $request->input('free_psram'),
+            'gate_state' => $request->input('gate_state'),
+            'magnet_detected' => $request->input('magnet_detected'),
+            'camera_ready' => $request->input('camera_ready'),
+        ]),
+    ]);
+
+    return response()->json([
+        'status' => 'ok',
+        'device_code' => $device->device_code,
+        'local_ip' => $device->local_ip,
+        'connection_status' => 'online',
+    ]);
+})->name('api.v1.iot.desktop-heartbeat');

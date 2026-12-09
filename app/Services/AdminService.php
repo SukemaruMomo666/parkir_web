@@ -2301,11 +2301,44 @@ class AdminService
      */
     public function getStoredTenants(): array
     {
-        return Cache::get(self::TENANTS_CACHE_KEY, function () {
-            $default = $this->getDefaultTenants();
-            Cache::put(self::TENANTS_CACHE_KEY, $default, now()->addDays(30));
-            return $default;
-        });
+        return \App\Models\Vendor::query()
+            ->withCount(['locations'])
+            ->orderBy('name')
+            ->get()
+            ->map(function (\App\Models\Vendor $v) {
+                $settings = is_array($v->settings_json) ? $v->settings_json : [];
+                return [
+                    'id' => $v->code ?: ('vdr-' . $v->id),
+                    'db_id' => $v->id,
+                    'company_name' => $v->legal_name ?: $v->name,
+                    'brand_name' => $v->name,
+                    'nib' => $settings['nib'] ?? '-',
+                    'npwp' => $v->tax_id ?? '-',
+                    'tier' => $settings['tier'] ?? 'Standard Partner',
+                    'status' => ucfirst($v->status ?? 'Pending Verification'),
+                    'status_note' => $settings['status_note'] ?? '',
+                    'primary_contact_name' => $settings['primary_contact_name'] ?? $v->name,
+                    'primary_contact_role' => $settings['primary_contact_role'] ?? 'Operations Manager',
+                    'primary_contact_email' => $v->contact_email ?? '-',
+                    'primary_contact_phone' => $v->contact_phone ?? '-',
+                    'billing_email' => $settings['billing_email'] ?? ($v->contact_email ?? '-'),
+                    'address' => $v->address ?? '-',
+                    'city' => $v->city ?? '-',
+                    'province' => $v->province ?? '-',
+                    'facilities_count' => (int) ($v->locations_count ?? 0),
+                    'total_bays' => (int) ($settings['total_bays'] ?? 0),
+                    'active_sessions' => 0,
+                    'sla_health' => $settings['sla_health'] ?? '100.0%',
+                    'subscription_plan' => ($settings['tier'] ?? 'Standard') . ' Monthly',
+                    'subscription_mrr' => (int) ($settings['subscription_mrr'] ?? 0),
+                    'subscription_status' => $settings['subscription_status'] ?? 'Trial',
+                    'contract_number' => $settings['contract_number'] ?? ('NUSA-VDR-' . $v->id),
+                    'contract_expiry' => $settings['contract_expiry'] ?? 'Pending Verification',
+                    'last_activity' => $v->updated_at ? $v->updated_at->diffForHumans() : 'Just now',
+                    'created_at' => $v->created_at ? $v->created_at->toDateTimeString() : now()->toDateTimeString(),
+                ];
+            })
+            ->all();
     }
 
     /**
@@ -2454,52 +2487,44 @@ class AdminService
      */
     public function createTenant(array $data): array
     {
-        $all = $this->getStoredTenants();
-
-        // Generate next ID
-        $count = count($all) + 1;
+        $count = \App\Models\Vendor::withTrashed()->count() + 1;
         $slugCity = strtolower(substr(preg_replace('/[^a-zA-Z]/', '', $data['city'] ?? 'jkt'), 0, 3));
         $generatedId = sprintf('vdr-%s-%02d', $slugCity ?: 'ops', $count);
+        $brandName = trim($data['brand_name'] ?? $data['company_name']);
+        $mrr = match ($data['tier'] ?? '') {
+            'Enterprise Partner' => 25000000,
+            'Growth Partner' => 12000000,
+            'Starter Partner' => 3500000,
+            default => 7000000,
+        };
 
-        $newTenant = [
-            'id' => $generatedId,
-            'company_name' => trim($data['company_name']),
-            'brand_name' => trim($data['brand_name'] ?? $data['company_name']),
-            'nib' => trim($data['nib'] ?? '912000' . rand(1000000, 9999999)),
-            'npwp' => trim($data['npwp'] ?? sprintf('%02d.%03d.%03d.%d-%03d.000', rand(1, 99), rand(100, 999), rand(100, 999), rand(1, 9), rand(100, 999))),
-            'tier' => $data['tier'] ?? 'Standard Partner',
-            'status' => 'Pending Verification',
-            'status_note' => 'Newly provisioned tenant; pending Super Admin verification of uploaded NIB/NPWP documentation',
-            'primary_contact_name' => trim($data['primary_contact_name']),
-            'primary_contact_role' => trim($data['primary_contact_role'] ?? 'Operations Manager'),
-            'primary_contact_email' => trim($data['primary_contact_email']),
-            'primary_contact_phone' => trim($data['primary_contact_phone']),
-            'billing_email' => trim($data['billing_email'] ?? $data['primary_contact_email']),
+        \App\Models\Vendor::create([
+            'code' => $generatedId,
+            'name' => $brandName,
+            'legal_name' => trim($data['company_name']),
+            'slug' => \Illuminate\Support\Str::slug($brandName . '-' . $count),
+            'tax_id' => trim($data['npwp'] ?? ''),
+            'contact_email' => trim($data['primary_contact_email']),
+            'contact_phone' => trim($data['primary_contact_phone']),
             'address' => trim($data['address'] ?? 'Kantor Operasional, ' . ($data['city'] ?? 'Jakarta')),
             'city' => trim($data['city']),
             'province' => trim($data['province'] ?? 'DKI Jakarta'),
-            'facilities_count' => 0,
-            'total_bays' => 0,
-            'active_sessions' => 0,
-            'sla_health' => '0.0%',
-            'subscription_plan' => ($data['tier'] ?? 'Standard') . ' Monthly',
-            'subscription_mrr' => match ($data['tier'] ?? '') {
-                'Enterprise Partner' => 25000000,
-                'Growth Partner' => 12000000,
-                'Starter Partner' => 3500000,
-                default => 7000000,
-            },
-            'subscription_status' => 'Trial',
-            'contract_number' => sprintf('NUSA-VDR-%s-%04d', date('Y'), $count),
-            'contract_expiry' => 'Pending Verification',
-            'last_activity' => 'Just registered',
-            'created_at' => now()->format('Y-m-d'),
-        ];
+            'status' => 'pending',
+            'platform_fee_bps' => 500,
+            'settings_json' => [
+                'nib' => trim($data['nib'] ?? ''),
+                'tier' => $data['tier'] ?? 'Standard Partner',
+                'status_note' => 'Newly provisioned tenant; pending Super Admin verification',
+                'primary_contact_name' => trim($data['primary_contact_name']),
+                'primary_contact_role' => trim($data['primary_contact_role'] ?? 'Operations Manager'),
+                'billing_email' => trim($data['billing_email'] ?? $data['primary_contact_email']),
+                'subscription_mrr' => $mrr,
+                'subscription_status' => 'Trial',
+                'contract_number' => sprintf('NUSA-VDR-%s-%04d', date('Y'), $count),
+            ],
+        ]);
 
-        array_unshift($all, $newTenant);
-        $this->saveStoredTenants($all);
-
-        return $newTenant;
+        return $this->getTenantById($generatedId) ?? ['id' => $generatedId, 'company_name' => trim($data['company_name'])];
     }
 
     /**
@@ -2622,9 +2647,37 @@ class AdminService
      */
     public function getStoredUsers(): array
     {
-        return Cache::remember(self::USERS_CACHE_KEY, now()->addDays(30), function () {
-            return $this->getDefaultUsers();
-        });
+        return \App\Models\User::query()
+            ->with('primaryVendor')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (\App\Models\User $u) {
+                $vendor = $u->primaryVendor;
+                $vendorName = $vendor
+                    ? ($vendor->legal_name ?: $vendor->name)
+                    : ($u->account_type === 'Super Admin' ? 'Platform Head Office (NusaPark Internal)' : 'None / Public Consumer');
+
+                return [
+                    'id' => 'usr-' . $u->id,
+                    'db_id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'phone' => $u->phone ?? '-',
+                    'account_type' => $u->account_type ?? 'Driver',
+                    'role' => $u->role ?? 'Registered Driver',
+                    'vendor_id' => $vendor ? ($vendor->code ?: ('vdr-' . $vendor->id)) : ($u->vendor_id ?? 'none'),
+                    'vendor_name' => $vendorName,
+                    'status' => $u->status ?? 'Active',
+                    'status_note' => 'Database user record',
+                    'email_verified' => $u->email_verified_at !== null,
+                    'email_verified_at' => $u->email_verified_at ? $u->email_verified_at->format('Y-m-d H:i') . ' WIB' : null,
+                    'two_factor_enabled' => false,
+                    'last_login_at' => $u->updated_at ? $u->updated_at->format('d M Y, H:i') . ' WIB' : 'Never',
+                    'last_login_ip' => '-',
+                    'created_at' => $u->created_at ? $u->created_at->format('Y-m-d') : now()->format('Y-m-d'),
+                ];
+            })
+            ->all();
     }
 
     /**
@@ -3194,55 +3247,36 @@ class AdminService
      */
     public function createUser(array $data): array
     {
-        $all = $this->getStoredUsers();
+        $vendorCode = $data['vendor_id'] ?? 'platform';
+        $primaryVendorId = null;
 
-        // Determine prefix based on account type
-        $prefix = match ($data['account_type'] ?? 'Vendor Staff') {
-            'Super Admin' => 'sa',
-            'Driver' => 'drv',
-            default => 'vdr',
-        };
-
-        $count = count($all) + 1;
-        $generatedId = sprintf('usr-%s-%02d', $prefix, $count);
-
-        // Resolve vendor organization name
-        $vendorId = $data['vendor_id'] ?? 'platform';
-        $vendorName = 'Platform Head Office (NusaPark Internal)';
-
-        if ($data['account_type'] === 'Vendor Staff') {
-            $tenant = $this->getTenantById($vendorId);
-            $vendorName = $tenant ? $tenant['company_name'] : 'Unknown Operator';
-        } elseif ($data['account_type'] === 'Driver') {
-            $vendorId = 'none';
-            $vendorName = !empty($data['corporate_org']) ? trim($data['corporate_org']) . ' (Corporate Fleet)' : 'None / Public Consumer';
+        if (($data['account_type'] ?? '') === 'Vendor Staff' && !empty($vendorCode) && $vendorCode !== 'platform' && $vendorCode !== 'none') {
+            $vendor = \App\Models\Vendor::where('code', $vendorCode)->first()
+                ?? \App\Models\Vendor::find($vendorCode);
+            $primaryVendorId = $vendor?->id;
         }
 
-        $newUser = [
-            'id' => $generatedId,
+        $user = \App\Models\User::create([
             'name' => trim($data['name']),
             'email' => trim(strtolower($data['email'])),
             'phone' => trim($data['phone'] ?? '+62 812-0000-0000'),
+            'password' => \Illuminate\Support\Facades\Hash::make($data['password'] ?? 'password123'),
             'account_type' => $data['account_type'] ?? 'Vendor Staff',
-            'role' => $data['role'] ?? 'Operations Manager',
-            'vendor_id' => $vendorId,
-            'vendor_name' => $vendorName,
+            'role' => $data['role'] ?? 'Tenant Administrator',
+            'vendor_id' => $vendorCode,
+            'primary_vendor_id' => $primaryVendorId,
             'status' => $data['status'] ?? 'Active',
-            'status_note' => ($data['status'] ?? 'Active') === 'Active' 
-                ? 'Account provisioned by Super Admin with initial credentials' 
-                : 'Invitation dispatched; pending user email confirmation',
-            'email_verified' => ($data['status'] ?? 'Active') === 'Active',
-            'email_verified_at' => ($data['status'] ?? 'Active') === 'Active' ? now()->format('Y-m-d H:i') . ' WIB' : null,
-            'two_factor_enabled' => false,
-            'last_login_at' => 'Never',
-            'last_login_ip' => '-',
-            'created_at' => now()->format('Y-m-d'),
+            'email_verified_at' => ($data['status'] ?? 'Active') === 'Active' ? now() : null,
+        ]);
+
+        return [
+            'id' => 'usr-' . $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'account_type' => $user->account_type,
+            'role' => $user->role,
+            'status' => $user->status,
         ];
-
-        array_unshift($all, $newUser);
-        $this->saveStoredUsers($all);
-
-        return $newUser;
     }
 
     /**
@@ -3250,41 +3284,39 @@ class AdminService
      */
     public function updateUser(string $id, array $data): ?array
     {
-        $all = $this->getStoredUsers();
-        $updated = null;
+        $numericId = (int) str_replace('usr-', '', $id);
+        $user = \App\Models\User::find($numericId);
+        if (!$user) {
+            return null;
+        }
 
-        foreach ($all as &$u) {
-            if ($u['id'] === $id) {
-                if (isset($data['name'])) $u['name'] = trim($data['name']);
-                if (isset($data['email'])) $u['email'] = trim(strtolower($data['email']));
-                if (isset($data['phone'])) $u['phone'] = trim($data['phone']);
-                if (isset($data['account_type'])) $u['account_type'] = trim($data['account_type']);
-                if (isset($data['role'])) $u['role'] = trim($data['role']);
+        if (isset($data['name'])) $user->name = trim($data['name']);
+        if (isset($data['email'])) $user->email = trim(strtolower($data['email']));
+        if (isset($data['phone'])) $user->phone = trim($data['phone']);
+        if (isset($data['account_type'])) $user->account_type = trim($data['account_type']);
+        if (isset($data['role'])) $user->role = trim($data['role']);
 
-                if (isset($data['vendor_id'])) {
-                    $u['vendor_id'] = $data['vendor_id'];
-                    if ($data['vendor_id'] === 'platform') {
-                        $u['vendor_name'] = 'Platform Head Office (NusaPark Internal)';
-                    } elseif ($data['vendor_id'] === 'none') {
-                        $u['vendor_name'] = 'None / Public Consumer';
-                    } else {
-                        $tenant = $this->getTenantById($data['vendor_id']);
-                        $u['vendor_name'] = $tenant ? $tenant['company_name'] : $u['vendor_name'];
-                    }
-                }
-
-                $u['status_note'] = 'Profile updated by Super Admin on ' . now()->format('d M Y');
-                $updated = $u;
-                break;
+        if (isset($data['vendor_id'])) {
+            $user->vendor_id = $data['vendor_id'];
+            if (in_array($data['vendor_id'], ['platform', 'none', ''], true)) {
+                $user->primary_vendor_id = null;
+            } else {
+                $vendor = \App\Models\Vendor::where('code', $data['vendor_id'])->first()
+                    ?? \App\Models\Vendor::find($data['vendor_id']);
+                $user->primary_vendor_id = $vendor?->id;
             }
         }
-        unset($u);
 
-        if ($updated) {
-            $this->saveStoredUsers($all);
-        }
+        $user->save();
 
-        return $updated;
+        return [
+            'id' => 'usr-' . $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'account_type' => $user->account_type,
+            'role' => $user->role,
+            'status' => $user->status,
+        ];
     }
 
     /**
