@@ -38,7 +38,11 @@ class NusaParkMobileApp extends StatelessWidget {
       authService: AuthService(client),
     );
     if (autoBootstrap) {
-      authProvider.bootstrap();
+      authProvider.bootstrap(
+        minSplash: apiClientOverride == null
+            ? const Duration(milliseconds: 2600)
+            : Duration.zero,
+      );
     }
 
     return MultiProvider(

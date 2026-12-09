@@ -5,6 +5,7 @@ import '../../core/security/permission_guard.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../anpr/anpr_monitoring_screen.dart';
 import '../auth/auth_provider.dart';
+import '../auth/settings_provider.dart';
 import '../devices/device_list_screen.dart';
 import '../gates/gate_monitoring_screen.dart';
 import '../notifications/notifications_screen.dart';
@@ -17,6 +18,22 @@ import '../technician/technician_mode_screen.dart';
 import '../vehicles/vehicles_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'driver_dashboard_screen.dart';
+
+class HomeShellScope extends InheritedWidget {
+  final ValueChanged<String> onSelectDestination;
+
+  const HomeShellScope({
+    super.key,
+    required this.onSelectDestination,
+    required super.child,
+  });
+
+  static HomeShellScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HomeShellScope>();
+
+  @override
+  bool updateShouldNotify(covariant HomeShellScope oldWidget) => false;
+}
 
 class _NavDestinationItem {
   final String id;
@@ -47,6 +64,12 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _selectedId = widget.initialDestinationId;
+  }
+
+  void _selectDestination(String id) {
+    if (_selectedId != id) {
+      setState(() => _selectedId = id);
+    }
   }
 
   List<_NavDestinationItem> _buildDestinations(AuthProvider auth) {
@@ -159,10 +182,13 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final settings = context.watch<SettingsProvider>();
     final items = _buildDestinations(auth);
     final activeIndex = items.indexWhere((e) => e.id == _selectedId);
     final currentIdx = activeIndex >= 0 ? activeIndex : 0;
     final current = items[currentIdx];
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
 
     // Material 3 NavigationBar displays up to 5 primary destinations cleanly; remaining via Drawer
     final bottomItems = items.take(4).toList();
@@ -173,68 +199,160 @@ class _HomeShellState extends State<HomeShell> {
 
     final bottomSelected = bottomItems.indexWhere((e) => e.id == current.id);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(current.label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-            Text(
-              '${auth.user?.name ?? ""} • ${auth.user?.role ?? ""}',
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
-            ),
-          ],
-        ),
-      ),
-      drawer: Drawer(
-        child: SafeArea(
-          child: Column(
+    return HomeShellScope(
+      onSelectDestination: _selectDestination,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFF2563EB),
-                  child: Text('NP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-                title: Text(auth.user?.name ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(auth.user?.role ?? ''),
-              ),
-              const Divider(),
-              Expanded(
-                child: ListView(
-                  children: items
-                      .map((item) => ListTile(
-                            leading: Icon(item.icon),
-                            title: Text(item.label),
-                            selected: item.id == current.id,
-                            onTap: () {
-                              setState(() => _selectedId = item.id);
-                              Navigator.of(context).pop();
-                            },
-                          ))
-                      .toList(),
-                ),
+              Text(current.label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              Text(
+                '${auth.user?.name ?? ""} • ${auth.user?.role ?? ""}',
+                style: TextStyle(fontSize: 11, color: muted, fontWeight: FontWeight.w500),
               ),
             ],
           ),
+          actions: [
+            IconButton(
+              tooltip: settings.isDarkMode ? 'Mode Terang' : 'Mode Gelap',
+              onPressed: () => settings.toggleTheme(!settings.isDarkMode),
+              icon: Icon(
+                settings.isDarkMode ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              ),
+            ),
+          ],
         ),
+        drawer: Drawer(
+          child: SafeArea(
+            child: Column(
+              children: [
+                Container(
+                  margin: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF0F172A), Color(0xFF1E3A8A)],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Image.asset(
+                          'assets/animations/splash/frame_12.png',
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Center(
+                            child: Text(
+                              'NP',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              auth.user?.name ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              auth.user?.role ?? '',
+                              style: const TextStyle(
+                                color: Color(0xFFBAE6FD),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    children: items
+                        .map((item) => ListTile(
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              leading: Icon(item.icon),
+                              title: Text(
+                                item.label,
+                                style: TextStyle(
+                                  fontWeight: item.id == current.id ? FontWeight.w700 : FontWeight.w500,
+                                ),
+                              ),
+                              selected: item.id == current.id,
+                              onTap: () {
+                                _selectDestination(item.id);
+                                Navigator.of(context).pop();
+                              },
+                            ))
+                        .toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        body: Column(
+          children: [
+            if (auth.isOffline) const OfflineBanner(),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.025),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                ),
+                child: KeyedSubtree(
+                  key: ValueKey<String>(current.id),
+                  child: current.builder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: bottomItems.length >= 2
+            ? NavigationBar(
+                selectedIndex: bottomSelected >= 0 ? bottomSelected : 0,
+                onDestinationSelected: (idx) {
+                  _selectDestination(bottomItems[idx].id);
+                },
+                destinations: bottomItems
+                    .map((e) => NavigationDestination(icon: Icon(e.icon), label: e.label))
+                    .toList(),
+              )
+            : null,
       ),
-      body: Column(
-        children: [
-          if (auth.isOffline) const OfflineBanner(),
-          Expanded(child: current.builder()),
-        ],
-      ),
-      bottomNavigationBar: bottomItems.length >= 2
-          ? NavigationBar(
-              selectedIndex: bottomSelected >= 0 ? bottomSelected : 0,
-              onDestinationSelected: (idx) {
-                setState(() => _selectedId = bottomItems[idx].id);
-              },
-              destinations: bottomItems
-                  .map((e) => NavigationDestination(icon: Icon(e.icon), label: e.label))
-                  .toList(),
-            )
-          : null,
     );
   }
 }

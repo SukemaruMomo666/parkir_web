@@ -55,12 +55,13 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
             children: [
               TextField(
                 controller: plateCtrl,
-                decoration: const InputDecoration(labelText: 'Nomor Polisi', border: OutlineInputBorder()),
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(labelText: 'Nomor Polisi'),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: vType,
-                decoration: const InputDecoration(labelText: 'Jenis Kendaraan', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Jenis Kendaraan'),
                 items: const [
                   DropdownMenuItem(value: 'car', child: Text('Mobil')),
                   DropdownMenuItem(value: 'motorcycle', child: Text('Motor')),
@@ -72,7 +73,7 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: brandCtrl,
-                decoration: const InputDecoration(labelText: 'Merek (Opsional)', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'Merek (Opsional)'),
               ),
             ],
           ),
@@ -106,30 +107,65 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569);
+
     return Scaffold(
       body: _loading && _vehicles.isEmpty
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: NusaPark3DLoader(label: 'Memuat daftar kendaraan...'))
           : _error != null && _vehicles.isEmpty
               ? ErrorStateView(message: _error!, onRetry: _load)
               : _vehicles.isEmpty
-                  ? const EmptyStateView(
+                  ? EmptyStateView(
                       title: 'Belum Ada Kendaraan Terdaftar',
-                      subtitle: 'Tambahkan kendaraan untuk mempermudah reservasi & ANPR.',
+                      subtitle: 'Tambahkan kendaraan agar proses Tap-to-Open gate, reservasi, dan ANPR lebih cepat.',
+                      icon: Icons.directions_car_outlined,
+                      actionLabel: 'Tambah Kendaraan',
+                      actionIcon: Icons.add,
+                      onAction: () => _openForm(),
                     )
                   : RefreshIndicator(
                       onRefresh: _load,
                       child: ListView.builder(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                         itemCount: _vehicles.length,
                         itemBuilder: (context, idx) {
                           final v = _vehicles[idx];
-                          return Card(
-                            child: ListTile(
-                              title: Text(v.plateNumber, style: const TextStyle(fontWeight: FontWeight.w800)),
-                              subtitle: Text('${v.vehicleType.toUpperCase()} ${v.brand ?? ""} ${v.model ?? ""}'),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
+                          final isMoto = v.vehicleType.toLowerCase() == 'motorcycle';
+                          return StaggeredFadeSlide(
+                            index: idx,
+                            child: InteractiveGlassCard(
+                              accentColor: v.isDefault ? const Color(0xFF10B981) : null,
+                              onTap: () => _openForm(existing: v),
+                              child: Row(
                                 children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      isMoto ? Icons.two_wheeler : Icons.directions_car_filled_outlined,
+                                      color: Theme.of(context).colorScheme.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(v.plateNumber, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${v.vehicleType.toUpperCase()} ${v.brand ?? ""} ${v.model ?? ""}'.trim(),
+                                          style: TextStyle(fontSize: 12, color: muted),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                   if (v.isDefault)
                                     const StatusPill(status: 'active')
                                   else
@@ -141,6 +177,7 @@ class _VehiclesScreenState extends State<VehiclesScreen> {
                                       child: const Text('Jadikan Utama'),
                                     ),
                                   IconButton(
+                                    tooltip: 'Edit kendaraan',
                                     icon: const Icon(Icons.edit_outlined, size: 18),
                                     onPressed: () => _openForm(existing: v),
                                   ),

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 enum AppEnvironment { development, production }
 
 class AppConfig {
@@ -9,16 +11,21 @@ class AppConfig {
 
   const AppConfig({
     this.environment = AppEnvironment.development,
-    this.devApiBaseUrl = 'http://10.0.2.2:8000/api/v1',
+    this.devApiBaseUrl = kIsWeb
+        ? 'http://127.0.0.1:8000/api/v1'
+        : 'http://10.0.2.2:8000/api/v1',
     this.prodApiBaseUrl = 'https://api.nusapark.id/api/v1',
     this.timeout = const Duration(seconds: 12),
     this.pollingIntervalSeconds = 15,
   });
 
   String get activeApiBaseUrl {
-    final raw = environment == AppEnvironment.production
+    var raw = environment == AppEnvironment.production
         ? prodApiBaseUrl
         : devApiBaseUrl;
+    if (kIsWeb && raw.contains('10.0.2.2')) {
+      raw = raw.replaceAll('10.0.2.2', '127.0.0.1');
+    }
     return raw.replaceAll(RegExp(r'/+$'), '');
   }
 

@@ -15,6 +15,7 @@ dependencies:
   shared_preferences: ^2.3.5
   provider: ^6.1.2
   qr_flutter: ^4.1.0
+  mobile_scanner: ^6.0.2
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   url_launcher: ^6.3.1
@@ -36,3 +37,7 @@ dependency_overrides:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/animations/splash/
+    - assets/animations/loader/
+    - assets/images/splash_3d.png

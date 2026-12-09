@@ -43,9 +43,10 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> bootstrap() async {
+  Future<void> bootstrap({Duration minSplash = Duration.zero}) async {
     _initializing = true;
     notifyListeners();
+    final started = DateTime.now();
     try {
       final token = await apiClient.tokenStorage.loadToken();
       if (token != null && token.isNotEmpty) {
@@ -57,6 +58,10 @@ class AuthProvider extends ChangeNotifier {
         _isOffline = true;
       }
     } finally {
+      final elapsed = DateTime.now().difference(started);
+      if (elapsed < minSplash) {
+        await Future<void>.delayed(minSplash - elapsed);
+      }
       _initializing = false;
       notifyListeners();
     }
