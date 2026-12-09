@@ -125,6 +125,73 @@ final class ParkingSessionService
     }
 
     /**
+     * Record self-service vehicle entry triggered by an authenticated driver (Mobile QR / Tap-to-Open).
+     *
+     * @return array{session: ParkingSession, ticket: \App\Models\ParkingTicket, idempotent_replay: bool}
+     */
+    public function recordDriverEntry(User $driver, array $data): array
+    {
+        $idempotencyKey = isset($data['idempotency_key']) && trim((string) $data['idempotency_key']) !== ''
+            ? trim((string) $data['idempotency_key'])
+            : null;
+
+        if ($idempotencyKey !== null) {
+            $existing = ParkingSession::withoutVendorScope()
+                ->with(['ticket', 'location', 'parkingArea', 'parkingSlot', 'entryGate', 'vehicle'])
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+
+            if ($existing) {
+                if ((int) $existing->user_id !== (int) $driver->id) {
+                    throw new DomainConflictException('Entry idempotency key belongs to another driver.', 'IDEMPOTENCY_KEY_CONFLICT');
+                }
+
+                return [
+                    'session' => $existing,
+                    'ticket' => $existing->ticket,
+                    'idempotent_replay' => true,
+                ];
+            }
+        }
+
+        $location = Location::withoutVendorScope()->find($data['location_id'] ?? 0);
+        if (! $location) {
+            throw ValidationException::withMessages(['location_id' => ['Parking location not found.']]);
+        }
+
+        if (! in_array($location->status, ['operational', 'active'], true)) {
+            throw ValidationException::withMessages(['location_id' => ['Parking location is not currently operational.']]);
+        }
+
+        if (! empty($data['vehicle_id'])) {
+            $ownsVehicle = Vehicle::where('id', (int) $data['vehicle_id'])
+                ->where('user_id', $driver->id)
+                ->exists();
+
+            if (! $ownsVehicle) {
+                throw ValidationException::withMessages(['vehicle_id' => ['Selected vehicle does not belong to your account.']]);
+            }
+        }
+
+        if (empty($data['entry_gate_id'])) {
+            $defaultGate = ParkingGate::withoutVendorScope()
+                ->where('location_id', $location->id)
+                ->whereIn('operational_status', ['operational', 'open'])
+                ->whereIn('direction', ['entry', 'bidirectional'])
+                ->orderBy('id')
+                ->first();
+
+            if ($defaultGate) {
+                $data['entry_gate_id'] = $defaultGate->id;
+            }
+        }
+
+        $data['entry_method'] = $data['entry_method'] ?? 'qr';
+
+        return $this->executeEntryTransaction($driver, $location, $data, $idempotencyKey);
+    }
+
+    /**
      * Authorize exit without marking completed yet (used when waiting for ESP32 sensor vehicle-passed confirmation).
      */
     public function authorizeExitForDevice(ParkingSession $session, ParkingGate $exitGate): ParkingSession

@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\GateCommandType;
 use App\Enums\ParkingSessionStatus;
 use App\Exceptions\DomainConflictException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\CorrectSessionPlateRequest;
 use App\Http\Requests\Api\ParkingSessionEntryRequest;
 use App\Http\Requests\Api\ParkingSessionExitRequest;
+use App\Http\Resources\GateCommandResource;
 use App\Http\Resources\ParkingSessionResource;
 use App\Http\Resources\ParkingTicketResource;
+use App\Models\ParkingGate;
 use App\Models\ParkingSession;
+use App\Services\IoT\GateCommandService;
 use App\Services\Parking\ParkingSessionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +52,93 @@ class ParkingSessionApiController extends Controller
                 'ticket' => $result['ticket'] ? (new ParkingTicketResource($result['ticket']))->resolve($request) : null,
             ],
         ], $statusCode);
+    }
+
+    public function driverEntry(ParkingSessionEntryRequest $request, GateCommandService $commandService): JsonResponse
+    {
+        try {
+            $result = $this->sessionService->recordDriverEntry($request->user(), $request->validated());
+        } catch (DomainConflictException $e) {
+            return response()->json([
+                'status' => 'error',
+                'error_code' => $e->errorCode,
+                'message' => $e->getMessage(),
+                'meta' => $e->context,
+            ], 409);
+        }
+
+        $session = $result['session'];
+        $openCommand = null;
+
+        if (! $result['idempotent_replay'] && $session->entry_gate_id) {
+            $gate = ParkingGate::withoutVendorScope()->find($session->entry_gate_id);
+            if ($gate) {
+                $openCommand = $commandService->issueCommand(
+                    gate: $gate,
+                    type: GateCommandType::OpenGate,
+                    payload: [
+                        'action' => 'open',
+                        'direction' => 'entry',
+                        'session_code' => $session->session_code,
+                        'ticket_number' => $result['ticket']?->ticket_number,
+                        'plate_number' => $session->plate_number,
+                        'trigger' => 'mobile_driver_tap',
+                    ],
+                    session: $session,
+                    actor: $request->user(),
+                    source: 'mobile_driver_entry',
+                    reason: "Driver mobile tap-to-open for {$session->session_code}"
+                )['command'];
+
+                $commandService->issueCommand(
+                    gate: $gate,
+                    type: GateCommandType::DisplayMessage,
+                    payload: [
+                        'screen' => 'entry_granted',
+                        'title' => 'NusaPark',
+                        'gate_name' => $gate->name,
+                        'plate_number' => $session->plate_number,
+                        'ticket_number' => $result['ticket']?->ticket_number,
+                        'line_1' => 'SELAMAT DATANG',
+                        'line_2' => $session->plate_number,
+                    ],
+                    session: $session,
+                    actor: $request->user(),
+                    source: 'mobile_driver_lcd',
+                    reason: 'Display welcome message on mobile driver entry'
+                );
+            }
+        }
+
+        $statusCode = $result['idempotent_replay'] ? 200 : 201;
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $result['idempotent_replay']
+                ? 'Parking session retrieved idempotently.'
+                : 'Entry recorded, ticket issued, and gate open command queued.',
+            'idempotent_replay' => $result['idempotent_replay'],
+            'data' => [
+                'session' => (new ParkingSessionResource($session))->resolve($request),
+                'ticket' => $result['ticket'] ? (new ParkingTicketResource($result['ticket']))->resolve($request) : null,
+                'open_command' => $openCommand ? (new GateCommandResource($openCommand))->resolve($request) : null,
+            ],
+        ], $statusCode);
+    }
+
+    public function driverLocationGates(int $id): JsonResponse
+    {
+        $gates = ParkingGate::withoutVendorScope()
+            ->where('location_id', $id)
+            ->whereIn('operational_status', ['operational', 'open'])
+            ->whereIn('direction', ['entry', 'bidirectional'])
+            ->orderBy('id')
+            ->get(['id', 'location_id', 'code', 'name', 'direction', 'operational_status', 'barrier_state', 'vehicle_present']);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $gates,
+        ]);
     }
 
     public function active(Request $request): JsonResponse

@@ -69,10 +69,12 @@ Route::prefix('v1')->group(function () {
         Route::patch('/vehicles/{id}/default', [VehicleApiController::class, 'setDefault'])->name('api.v1.vehicles.default');
         Route::delete('/vehicles/{id}', [VehicleApiController::class, 'destroy'])->name('api.v1.vehicles.destroy');
 
-        // Driver Scoped Sessions
+        // Driver Scoped Sessions & Self-Service Gate Entry
         Route::prefix('driver')->middleware('permission:view_own_sessions')->group(function () {
             Route::get('/sessions', [TenantAccessApiController::class, 'driverSessions'])->name('api.v1.driver.sessions.index');
             Route::get('/sessions/{id}', [TenantAccessApiController::class, 'showDriverSession'])->name('api.v1.driver.sessions.show');
+            Route::post('/parking-sessions/entry', [ParkingSessionApiController::class, 'driverEntry'])->name('api.v1.driver.sessions.entry');
+            Route::get('/locations/{id}/gates', [ParkingSessionApiController::class, 'driverLocationGates'])->whereNumber('id')->name('api.v1.driver.locations.gates');
         });
 
         // Multi-Tenant Vendor Scoped Operations (Web, Desktop, Flutter)
